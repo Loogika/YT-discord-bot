@@ -11,6 +11,7 @@ from aiohttp import WSMsgType, web
 
 from loogika.music.effects import AUDIO_EFFECTS, get_audio_effect
 from loogika.music.models import Track
+from loogika.music.ytmusic import YTMusicService
 from loogika.web.auth import (
     DiscordOAuthHandlers,
     GuildAccessService,
@@ -47,10 +48,16 @@ def _origin_matches(origin: str | None, public_url: str) -> bool:
 
 
 class WebServer:
-    def __init__(self, bot: "LoogikaBot") -> None:
+    def __init__(
+        self,
+        bot: "LoogikaBot",
+        *,
+        ytmusic: YTMusicService | None = None,
+    ) -> None:
         self.bot = bot
         self.access = GuildAccessService(bot)
         self.oauth = DiscordOAuthHandlers(bot)
+        self.ytmusic = ytmusic or YTMusicService()
         self._ws_clients: set[web.WebSocketResponse] = set()
         self._search_timestamps: dict[int, float] = {}
         self._unsubscribe: Any = None
@@ -69,8 +76,11 @@ class WebServer:
         app.router.add_get("/api/me", self.handle_me)
         app.router.add_get("/api/state", self.handle_state)
         app.router.add_get("/api/channel", self.handle_channel)
+        app.router.add_get("/api/artist", self.handle_artist)
+        app.router.add_get("/api/album/{browse_id}", self.handle_album)
         app.router.add_post("/api/search", self.handle_search)
         app.router.add_post("/api/queue/add", self.handle_queue_add)
+        app.router.add_post("/api/queue/add-batch", self.handle_queue_add_batch)
         app.router.add_delete("/api/queue/{queue_id}", self.handle_queue_remove)
         app.router.add_patch("/api/queue/reorder", self.handle_queue_reorder)
         app.router.add_delete("/api/queue", self.handle_queue_clear)
@@ -268,7 +278,20 @@ class WebServer:
         if not query:
             return error_response(400, "missing_query", "Search query is required.")
 
+        source = str(body.get("source") or "youtube").strip().lower()
+        if source not in {"youtube", "ytmusic"}:
+            return error_response(400, "invalid_source", "Search source must be 'youtube' or 'ytmusic'.")
+
         try:
+            if source == "ytmusic":
+                data = await self.ytmusic.search_music(query=query)
+                return web.json_response(
+                    {
+                        "source": "ytmusic",
+                        "results": data["tracks"],
+                        "artists": data["artists"],
+                    }
+                )
             tracks = await self.bot.players.extractor.search_tracks(
                 query=query,
                 requested_by=user.display_name,
@@ -277,11 +300,17 @@ class WebServer:
         except Exception as exc:
             logger.warning(
                 "Web search failed",
-                extra={"event": "web.search.failed", "user_id": user.user_id, "error": str(exc)},
+                extra={"event": "web.search.failed", "user_id": user.user_id, "source": source, "error": str(exc)},
             )
             return error_response(400, "search_failed", f"Could not search tracks: {exc}")
 
-        return web.json_response({"results": [track.to_dict() for track in tracks]})
+        return web.json_response(
+            {
+                "source": "youtube",
+                "results": [track.to_dict() for track in tracks],
+                "artists": [],
+            }
+        )
 
     async def handle_channel(self, request: web.Request) -> web.Response:
         user, _guild, _user_vc, _bot_vc = await self._require_member(request)
@@ -310,6 +339,123 @@ class WebServer:
             }
         )
 
+    async def handle_artist(self, request: web.Request) -> web.Response:
+        user, _guild, _user_vc, _bot_vc = await self._require_member(request)
+        q = request.query
+        artist_id = (q.get("artist_id") or q.get("id") or "").strip() or None
+        video_id = q.get("video_id", "").strip() or None
+        channel_id = q.get("channel_id", "").strip() or None
+        artist = q.get("artist", "").strip() or None
+        uploader = q.get("uploader", "").strip() or None
+        title = q.get("title", "").strip() or None
+        channel_url = q.get("channel_url", "").strip() or None
+
+        try:
+            browse_id = await self.ytmusic.resolve_artist(
+                artist_id=artist_id,
+                video_id=video_id,
+                channel_id=channel_id,
+                artist=artist,
+                uploader=uploader,
+                title=title,
+            )
+            if browse_id:
+                page = await self.ytmusic.get_artist_page(browse_id)
+                return web.json_response(page)
+        except Exception as exc:
+            logger.warning(
+                "YTMusic artist lookup failed",
+                extra={"event": "web.artist.ytmusic_failed", "user_id": user.user_id, "error": str(exc)},
+            )
+
+        if channel_url:
+            try:
+                channel_title, tracks = await self.bot.players.extractor.fetch_channel_tracks(
+                    channel_url=channel_url,
+                    requested_by=user.display_name,
+                    requested_by_id=user.user_id,
+                )
+                return web.json_response(
+                    {
+                        "source": "youtube_channel",
+                        "artist": {"name": uploader or channel_title},
+                        "top_songs": [track.to_dict() for track in tracks],
+                        "albums": [],
+                        "singles": [],
+                    }
+                )
+            except Exception as exc:
+                logger.warning(
+                    "Fallback channel lookup failed",
+                    extra={"event": "web.artist.channel_failed", "user_id": user.user_id, "error": str(exc)},
+                )
+
+        return error_response(404, "artist_not_found", "Artist could not be found.")
+
+    async def handle_album(self, request: web.Request) -> web.Response:
+        user, _guild, _user_vc, _bot_vc = await self._require_member(request)
+        browse_id = request.match_info["browse_id"].strip()
+        if not browse_id:
+            return error_response(400, "missing_album_id", "Album ID is required.")
+        try:
+            album = await self.ytmusic.get_album_tracks(browse_id)
+            return web.json_response(album)
+        except Exception as exc:
+            logger.warning(
+                "Web album fetch failed",
+                extra={"event": "web.album.failed", "user_id": user.user_id, "browse_id": browse_id, "error": str(exc)},
+            )
+            return error_response(400, "album_fetch_failed", f"Could not load album: {exc}")
+
+    @staticmethod
+    def _track_from_payload(raw_track: dict[str, Any], user: SessionUser) -> Track:
+        return Track(
+            title=str(raw_track.get("title") or "Untitled"),
+            webpage_url=str(raw_track["webpage_url"]),
+            requested_by=user.display_name,
+            requested_by_id=user.user_id,
+            duration=(
+                int(raw_track["duration"])
+                if raw_track.get("duration") is not None
+                else None
+            ),
+            uploader=(
+                str(raw_track["uploader"])
+                if raw_track.get("uploader") is not None
+                else None
+            ),
+            thumbnail_url=(
+                str(raw_track["thumbnail_url"])
+                if raw_track.get("thumbnail_url") is not None
+                else None
+            ),
+            channel_url=(
+                str(raw_track["channel_url"])
+                if raw_track.get("channel_url") is not None
+                else None
+            ),
+            video_id=(
+                str(raw_track["video_id"])
+                if raw_track.get("video_id") is not None
+                else None
+            ),
+            channel_id=(
+                str(raw_track["channel_id"])
+                if raw_track.get("channel_id") is not None
+                else None
+            ),
+            artist=(
+                str(raw_track["artist"])
+                if raw_track.get("artist") is not None
+                else None
+            ),
+            artist_id=(
+                str(raw_track["artist_id"])
+                if raw_track.get("artist_id") is not None
+                else None
+            ),
+        )
+
     async def handle_queue_add(self, request: web.Request) -> web.Response:
         user, guild, user_vc = await self._require_voice_control(
             request,
@@ -331,32 +477,7 @@ class WebServer:
 
         try:
             if isinstance(raw_track, dict) and raw_track.get("webpage_url"):
-                track = Track(
-                    title=str(raw_track.get("title") or "Untitled"),
-                    webpage_url=str(raw_track["webpage_url"]),
-                    requested_by=user.display_name,
-                    requested_by_id=user.user_id,
-                    duration=(
-                        int(raw_track["duration"])
-                        if raw_track.get("duration") is not None
-                        else None
-                    ),
-                    uploader=(
-                        str(raw_track["uploader"])
-                        if raw_track.get("uploader") is not None
-                        else None
-                    ),
-                    thumbnail_url=(
-                        str(raw_track["thumbnail_url"])
-                        if raw_track.get("thumbnail_url") is not None
-                        else None
-                    ),
-                    channel_url=(
-                        str(raw_track["channel_url"])
-                        if raw_track.get("channel_url") is not None
-                        else None
-                    ),
-                )
+                track = self._track_from_payload(raw_track, user)
                 queued_track, tracks_ahead = player.enqueue_track(track)
             elif url_or_query:
                 queued_track, tracks_ahead = await player.enqueue(
@@ -386,6 +507,47 @@ class WebServer:
                 "state": player.get_state(),
             }
         )
+
+    async def handle_queue_add_batch(self, request: web.Request) -> web.Response:
+        user, guild, user_vc = await self._require_voice_control(
+            request,
+            allow_any_voice_if_bot_idle=True,
+        )
+        try:
+            body = await request.json()
+        except Exception:
+            return error_response(400, "invalid_json", "Invalid JSON body.")
+
+        raw_tracks = body.get("tracks")
+        if not isinstance(raw_tracks, list) or not raw_tracks:
+            return error_response(400, "invalid_tracks", "Provide a non-empty tracks list.")
+        if len(raw_tracks) > 50:
+            return error_response(400, "too_many_tracks", "Cannot add more than 50 tracks at once.")
+
+        tracks: list[Track] = []
+        for item in raw_tracks:
+            if isinstance(item, dict) and item.get("webpage_url"):
+                tracks.append(self._track_from_payload(item, user))
+        if not tracks:
+            return error_response(400, "missing_track", "No valid tracks provided.")
+
+        music_cog = self._music_cog()
+        if music_cog is not None:
+            player = await music_cog.ensure_voice_channel(guild, user_vc)
+        else:
+            player = self.bot.players.get(guild.id)
+
+        added = player.enqueue_tracks(tracks)
+        logger.info(
+            "Batch tracks added via Web UI",
+            extra={
+                "event": "web.queue.added_batch",
+                "guild_id": guild.id,
+                "user_id": user.user_id,
+                "added": added,
+            },
+        )
+        return web.json_response({"added": added, "state": player.get_state()})
 
     async def handle_queue_remove(self, request: web.Request) -> web.Response:
         user, guild, _user_vc = await self._require_voice_control(request)

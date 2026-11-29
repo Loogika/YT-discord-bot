@@ -110,7 +110,50 @@ class WebServerTests(unittest.IsolatedAsyncioTestCase):
         self.bot.guilds = [self.guild]
         self.bot.get_cog = MagicMock(return_value=None)
 
-        self.web_server = WebServer(self.bot)
+        self.ytmusic = MagicMock()
+        self.ytmusic.search_music = AsyncMock(
+            return_value={
+                "source": "ytmusic",
+                "tracks": [
+                    {
+                        "title": "YTM Song",
+                        "webpage_url": "https://www.youtube.com/watch?v=ytm1",
+                        "video_id": "ytm1",
+                        "duration": 200,
+                        "artist": "YTM Artist",
+                        "artist_id": "UC_YTM",
+                        "uploader": "YTM Artist",
+                        "channel_id": "UC_YTM",
+                        "channel_url": "https://music.youtube.com/channel/UC_YTM",
+                        "thumbnail_url": "https://img/ytm.jpg",
+                    }
+                ],
+                "artists": [{"id": "UC_YTM", "name": "YTM Artist", "subscribers": "100K", "thumbnail_url": None}],
+            }
+        )
+        self.ytmusic.resolve_artist = AsyncMock(return_value="UC_YTM")
+        self.ytmusic.get_artist_page = AsyncMock(
+            return_value={
+                "source": "ytmusic",
+                "artist": {"id": "UC_YTM", "name": "YTM Artist", "thumbnail_url": None, "subscribers": "100K"},
+                "top_songs": [],
+                "albums": [],
+                "singles": [],
+            }
+        )
+        self.ytmusic.get_album_tracks = AsyncMock(
+            return_value={
+                "browse_id": "MPREb_1",
+                "title": "YTM Album",
+                "year": "2024",
+                "artist": "YTM Artist",
+                "artist_id": "UC_YTM",
+                "thumbnail_url": None,
+                "tracks": [],
+            }
+        )
+
+        self.web_server = WebServer(self.bot, ytmusic=self.ytmusic)
         self._unsubscribe = self.bot.players.subscribe(self.web_server._on_state_changed)
         self.client = TestClient(TestServer(self.web_server.app))
         await self.client.start_server()
@@ -264,6 +307,98 @@ class WebServerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data["channel_title"], "Test Artist")
         self.assertEqual(len(data["results"]), 1)
         self.assertEqual(data["results"][0]["thumbnail_url"], "https://i.ytimg.com/vi/art1/hqdefault.jpg")
+
+    async def test_search_sources_ytmusic_and_youtube(self) -> None:
+        cookies = self._auth_cookies()
+        headers = {"Origin": self.public_url}
+
+        resp_ytm = await self.client.post(
+            "/api/search",
+            json={"query": "test", "source": "ytmusic"},
+            cookies=cookies,
+            headers=headers,
+        )
+        self.assertEqual(resp_ytm.status, 200)
+        data_ytm = await resp_ytm.json()
+        self.assertEqual(data_ytm["source"], "ytmusic")
+        self.assertEqual(len(data_ytm["results"]), 1)
+        self.assertEqual(len(data_ytm["artists"]), 1)
+
+        # Reset cooldown for same user in test
+        self.web_server._search_timestamps.clear()
+        resp_yt = await self.client.post(
+            "/api/search",
+            json={"query": "test", "source": "youtube"},
+            cookies=cookies,
+            headers=headers,
+        )
+        self.assertEqual(resp_yt.status, 200)
+        data_yt = await resp_yt.json()
+        self.assertEqual(data_yt["source"], "youtube")
+        self.assertEqual(data_yt["artists"], [])
+
+    async def test_artist_and_album_endpoints_with_fallback(self) -> None:
+        cookies = self._auth_cookies()
+
+        resp_ytm = await self.client.get("/api/artist?artist_id=UC_YTM", cookies=cookies)
+        self.assertEqual(resp_ytm.status, 200)
+        self.assertEqual((await resp_ytm.json())["source"], "ytmusic")
+
+        self.ytmusic.resolve_artist.return_value = None
+        resp_fb = await self.client.get(
+            "/api/artist?channel_url=https://www.youtube.com/@artist&uploader=Fallback",
+            cookies=cookies,
+        )
+        self.assertEqual(resp_fb.status, 200)
+        fb_data = await resp_fb.json()
+        self.assertEqual(fb_data["source"], "youtube_channel")
+        self.assertEqual(len(fb_data["top_songs"]), 1)
+
+        resp_album = await self.client.get("/api/album/MPREb_1", cookies=cookies)
+        self.assertEqual(resp_album.status, 200)
+        self.assertEqual((await resp_album.json())["title"], "YTM Album")
+
+    async def test_queue_add_batch_validation_and_success(self) -> None:
+        player = self.bot.players.get(1)
+        player.bind_voice_client(self.voice_client)
+        cookies = self._auth_cookies()
+        headers = {"Origin": self.public_url}
+
+        async def hold_play(_track: object) -> None:
+            await asyncio.sleep(10)
+
+        with patch.object(player, "_play", new=hold_play):
+            resp_too_many = await self.client.post(
+                "/api/queue/add-batch",
+                json={"tracks": [{"title": f"T{i}", "webpage_url": f"https://example.com/{i}"} for i in range(51)]},
+                cookies=cookies,
+                headers=headers,
+            )
+            self.assertEqual(resp_too_many.status, 400)
+
+            resp_ok = await self.client.post(
+                "/api/queue/add-batch",
+                json={
+                    "tracks": [
+                        {"title": "T1", "webpage_url": "https://example.com/1", "artist": "A1"},
+                        {"title": "T2", "webpage_url": "https://example.com/2", "artist": "A2"},
+                    ]
+                },
+                cookies=cookies,
+                headers=headers,
+            )
+            self.assertEqual(resp_ok.status, 200)
+            self.assertEqual((await resp_ok.json())["added"], 2)
+
+        self.member.voice = None
+        self.voice_channel.members = []
+        resp_no_voice = await self.client.post(
+            "/api/queue/add-batch",
+            json={"tracks": [{"title": "T1", "webpage_url": "https://example.com/1"}]},
+            cookies=cookies,
+            headers=headers,
+        )
+        self.assertEqual(resp_no_voice.status, 403)
 
 
 if __name__ == "__main__":

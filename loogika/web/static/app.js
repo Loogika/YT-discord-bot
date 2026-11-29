@@ -40,21 +40,39 @@ const els = {
   searchInput: document.getElementById("search-input"),
   searchSubmit: document.getElementById("search-submit"),
   searchLoading: document.getElementById("search-loading"),
+  searchArtists: document.getElementById("search-artists"),
   searchResults: document.getElementById("search-results"),
+  srcYtmusic: document.getElementById("src-ytmusic"),
+  srcYoutube: document.getElementById("src-youtube"),
   queueCount: document.getElementById("queue-count"),
   queueEmpty: document.getElementById("queue-empty"),
   queueList: document.getElementById("queue-list"),
   btnClearQueue: document.getElementById("btn-clear-queue"),
   channelCard: document.getElementById("channel-card"),
+  channelAvatar: document.getElementById("channel-avatar"),
   channelTitle: document.getElementById("channel-title"),
+  channelSourceBadge: document.getElementById("channel-source-badge"),
+  channelTabs: document.getElementById("channel-tabs"),
+  tabTopSongs: document.getElementById("tab-top-songs"),
+  tabReleases: document.getElementById("tab-releases"),
+  albumHeader: document.getElementById("album-header"),
+  albumCover: document.getElementById("album-cover"),
+  albumTitle: document.getElementById("album-title"),
+  albumSubtitle: document.getElementById("album-subtitle"),
   channelLoading: document.getElementById("channel-loading"),
   channelResults: document.getElementById("channel-results"),
+  channelReleases: document.getElementById("channel-releases"),
+  btnChannelBack: document.getElementById("btn-channel-back"),
   btnChannelAddAll: document.getElementById("btn-channel-add-all"),
   btnChannelClose: document.getElementById("btn-channel-close"),
   toastContainer: document.getElementById("toast-container"),
 };
 
-let currentChannelTracks = [];
+let searchSource = localStorage.getItem("loogika_search_source") === "youtube" ? "youtube" : "ytmusic";
+let currentArtistData = null;
+let currentArtistTab = "top_songs";
+let currentBatchTracks = [];
+let inAlbumView = false;
 
 function showToast(message, isError = false) {
   const toast = document.createElement("div");
@@ -180,15 +198,16 @@ function renderPlayer() {
     } else {
       els.npTitle.removeAttribute("href");
     }
-    if (track.uploader && track.channel_url && isSafeHttpUrl(track.channel_url)) {
-      els.npUploaderBtn.textContent = `Автор: ${track.uploader}`;
+    const authorLabel = track.artist || track.uploader;
+    if (authorLabel) {
+      els.npUploaderBtn.textContent = `Автор: ${authorLabel}`;
       els.npUploaderBtn.classList.remove("hidden");
-      els.npUploaderBtn.onclick = () => openChannelPage(track.channel_url, track.uploader);
+      els.npUploaderBtn.onclick = () => openArtistFromTrack(track);
       els.npUploaderText.textContent = "";
     } else {
       els.npUploaderBtn.classList.add("hidden");
       els.npUploaderBtn.onclick = null;
-      els.npUploaderText.textContent = track.uploader ? `Автор: ${track.uploader}` : "";
+      els.npUploaderText.textContent = "";
     }
     els.npRequester.textContent = `Включил: ${track.requested_by}`;
     if (isSafeHttpUrl(track.thumbnail_url)) {
@@ -270,12 +289,13 @@ function renderQueue() {
 
     const sub = document.createElement("div");
     sub.className = "track-sub";
-    if (track.uploader && track.channel_url && isSafeHttpUrl(track.channel_url)) {
+    const authorLabel = track.artist || track.uploader;
+    if (authorLabel) {
       const authorBtn = document.createElement("button");
       authorBtn.type = "button";
       authorBtn.className = "link-btn";
-      authorBtn.textContent = track.uploader;
-      authorBtn.addEventListener("click", () => openChannelPage(track.channel_url, track.uploader));
+      authorBtn.textContent = authorLabel;
+      authorBtn.addEventListener("click", () => openArtistFromTrack(track));
       sub.append(authorBtn, ` · ${formatDuration(track.duration)} · Включил: ${track.requested_by}`);
     } else {
       sub.textContent = `${formatDuration(track.duration)} · Включил: ${track.requested_by}`;
@@ -312,7 +332,33 @@ function renderQueue() {
   });
 }
 
-function renderSearchResults(tracks) {
+function renderSearchArtists(artists) {
+  els.searchArtists.replaceChildren();
+  if (!artists || !artists.length) {
+    els.searchArtists.classList.add("hidden");
+    return;
+  }
+  els.searchArtists.classList.remove("hidden");
+  for (const artist of artists) {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "artist-chip";
+    if (isSafeHttpUrl(artist.thumbnail_url)) {
+      const img = document.createElement("img");
+      img.src = artist.thumbnail_url;
+      img.alt = "";
+      chip.appendChild(img);
+    }
+    const label = document.createElement("span");
+    label.textContent = artist.subscribers ? `${artist.name} (${artist.subscribers})` : artist.name;
+    chip.appendChild(label);
+    chip.addEventListener("click", () => openArtistByParams({ artist_id: artist.id }, artist.name));
+    els.searchArtists.appendChild(chip);
+  }
+}
+
+function renderSearchResults(tracks, artists = []) {
+  renderSearchArtists(artists);
   els.searchResults.replaceChildren();
   for (const track of tracks) {
     const li = document.createElement("li");
@@ -341,16 +387,16 @@ function renderSearchResults(tracks) {
 
     const sub = document.createElement("div");
     sub.className = "track-sub";
-    if (track.uploader && track.channel_url && isSafeHttpUrl(track.channel_url)) {
+    const authorLabel = track.artist || track.uploader;
+    if (authorLabel) {
       const authorBtn = document.createElement("button");
       authorBtn.type = "button";
       authorBtn.className = "link-btn";
-      authorBtn.textContent = track.uploader;
-      authorBtn.addEventListener("click", () => openChannelPage(track.channel_url, track.uploader));
+      authorBtn.textContent = authorLabel;
+      authorBtn.addEventListener("click", () => openArtistFromTrack(track));
       sub.append(authorBtn, ` · ${formatDuration(track.duration)}`);
     } else {
-      const parts = [track.uploader, formatDuration(track.duration)].filter(Boolean);
-      sub.textContent = parts.join(" · ");
+      sub.textContent = formatDuration(track.duration);
     }
     info.appendChild(sub);
     li.appendChild(info);
@@ -379,70 +425,201 @@ function renderSearchResults(tracks) {
   }
 }
 
-async function openChannelPage(channelUrl, label = "Автор") {
+function buildTrackRow(track) {
+  const li = document.createElement("li");
+  li.className = "track-item";
+
+  if (isSafeHttpUrl(track.thumbnail_url)) {
+    const img = document.createElement("img");
+    img.className = "track-thumb";
+    img.src = track.thumbnail_url;
+    img.alt = "";
+    li.appendChild(img);
+  }
+
+  const info = document.createElement("div");
+  info.className = "track-info";
+  const title = document.createElement("a");
+  title.className = "track-title";
+  title.textContent = track.title;
+  if (isSafeHttpUrl(track.webpage_url)) {
+    title.href = track.webpage_url;
+    title.target = "_blank";
+    title.rel = "noopener noreferrer";
+  }
+  const sub = document.createElement("div");
+  sub.className = "track-sub";
+  const subParts = [track.artist || track.uploader, formatDuration(track.duration)].filter(Boolean);
+  sub.textContent = subParts.join(" · ");
+  info.append(title, sub);
+  li.appendChild(info);
+
+  const addBtn = document.createElement("button");
+  addBtn.type = "button";
+  addBtn.className = "btn btn-primary btn-sm";
+  addBtn.textContent = "В очередь";
+  addBtn.addEventListener("click", async () => {
+    addBtn.disabled = true;
+    try {
+      await apiRequest("/api/queue/add", {
+        method: "POST",
+        body: JSON.stringify({ track }),
+      });
+      showToast(`Добавлено: ${track.title}`);
+      await refreshMe();
+    } catch (err) {
+      showToast(err.message, true);
+    } finally {
+      addBtn.disabled = false;
+    }
+  });
+  li.appendChild(addBtn);
+  return li;
+}
+
+function renderArtistView() {
+  const data = currentArtistData;
+  if (!data) return;
+
+  inAlbumView = false;
+  els.btnChannelBack.classList.add("hidden");
+  els.albumHeader.classList.add("hidden");
+  els.channelTitle.textContent = data.artist?.name || "Автор";
+  els.channelSourceBadge.textContent = data.source === "ytmusic" ? "YouTube Music" : "Канал YouTube";
+
+  if (isSafeHttpUrl(data.artist?.thumbnail_url)) {
+    els.channelAvatar.src = data.artist.thumbnail_url;
+    els.channelAvatar.classList.remove("hidden");
+  } else {
+    els.channelAvatar.classList.add("hidden");
+  }
+
+  const hasReleases = data.source === "ytmusic" && ((data.albums?.length || 0) > 0 || (data.singles?.length || 0) > 0);
+  if (hasReleases) {
+    els.channelTabs.classList.remove("hidden");
+  } else {
+    els.channelTabs.classList.add("hidden");
+    currentArtistTab = "top_songs";
+  }
+
+  els.tabTopSongs.classList.toggle("active", currentArtistTab === "top_songs");
+  els.tabReleases.classList.toggle("active", currentArtistTab === "releases");
+
+  els.channelResults.replaceChildren();
+  els.channelReleases.replaceChildren();
+
+  if (currentArtistTab === "top_songs") {
+    els.channelResults.classList.remove("hidden");
+    els.channelReleases.classList.add("hidden");
+    currentBatchTracks = data.top_songs || [];
+    els.btnChannelAddAll.textContent = "Добавить все";
+    els.btnChannelAddAll.classList.remove("hidden");
+    els.btnChannelAddAll.disabled = currentBatchTracks.length === 0;
+    for (const track of currentBatchTracks) {
+      els.channelResults.appendChild(buildTrackRow(track));
+    }
+  } else {
+    els.channelResults.classList.add("hidden");
+    els.channelReleases.classList.remove("hidden");
+    els.btnChannelAddAll.classList.add("hidden");
+    currentBatchTracks = [];
+    const releases = [...(data.albums || []), ...(data.singles || [])];
+    for (const rel of releases) {
+      const card = document.createElement("button");
+      card.type = "button";
+      card.className = "release-card";
+      if (isSafeHttpUrl(rel.thumbnail_url)) {
+        const img = document.createElement("img");
+        img.className = "release-cover";
+        img.src = rel.thumbnail_url;
+        img.alt = "";
+        card.appendChild(img);
+      }
+      const title = document.createElement("div");
+      title.className = "release-title";
+      title.textContent = rel.title;
+      const meta = document.createElement("div");
+      meta.className = "release-meta";
+      const kind = rel.type === "album" ? "Альбом" : "Сингл";
+      meta.textContent = rel.year ? `${kind} · ${rel.year}` : kind;
+      card.append(title, meta);
+      card.addEventListener("click", () => openAlbumPage(rel.browse_id, rel.title));
+      els.channelReleases.appendChild(card);
+    }
+  }
+}
+
+async function openAlbumPage(browseId, fallbackTitle = "Альбом") {
+  inAlbumView = true;
+  els.channelTabs.classList.add("hidden");
+  els.channelReleases.classList.add("hidden");
+  els.channelResults.classList.remove("hidden");
+  els.channelResults.replaceChildren();
+  els.btnChannelBack.classList.remove("hidden");
+  els.btnChannelAddAll.classList.remove("hidden");
+  els.btnChannelAddAll.textContent = "Добавить весь альбом";
+  els.btnChannelAddAll.disabled = true;
+  els.channelLoading.classList.remove("hidden");
+  els.albumHeader.classList.add("hidden");
+
+  try {
+    const album = await apiRequest(`/api/album/${encodeURIComponent(browseId)}`);
+    els.albumHeader.classList.remove("hidden");
+    els.albumTitle.textContent = album.title || fallbackTitle;
+    const subParts = [album.artist, album.year].filter(Boolean);
+    els.albumSubtitle.textContent = subParts.join(" · ");
+    if (isSafeHttpUrl(album.thumbnail_url)) {
+      els.albumCover.src = album.thumbnail_url;
+      els.albumCover.classList.remove("hidden");
+    } else {
+      els.albumCover.classList.add("hidden");
+    }
+    currentBatchTracks = album.tracks || [];
+    els.btnChannelAddAll.disabled = currentBatchTracks.length === 0;
+    for (const track of currentBatchTracks) {
+      els.channelResults.appendChild(buildTrackRow(track));
+    }
+  } catch (err) {
+    showToast(err.message, true);
+  } finally {
+    els.channelLoading.classList.add("hidden");
+  }
+}
+
+function openArtistFromTrack(track) {
+  const params = {};
+  if (track.artist_id) params.artist_id = track.artist_id;
+  if (track.video_id) params.video_id = track.video_id;
+  if (track.channel_id) params.channel_id = track.channel_id;
+  if (track.artist) params.artist = track.artist;
+  if (track.uploader) params.uploader = track.uploader;
+  if (track.title) params.title = track.title;
+  if (track.channel_url) params.channel_url = track.channel_url;
+  openArtistByParams(params, track.artist || track.uploader || "Автор");
+}
+
+async function openArtistByParams(params, label = "Автор") {
   els.channelCard.classList.remove("hidden");
   els.channelTitle.textContent = label;
+  els.channelAvatar.classList.add("hidden");
+  els.channelTabs.classList.add("hidden");
+  els.btnChannelBack.classList.add("hidden");
+  els.albumHeader.classList.add("hidden");
+  els.channelReleases.classList.add("hidden");
+  els.channelResults.classList.remove("hidden");
   els.channelLoading.classList.remove("hidden");
   els.channelResults.replaceChildren();
   els.btnChannelAddAll.disabled = true;
-  currentChannelTracks = [];
+  currentBatchTracks = [];
+  currentArtistData = null;
+  currentArtistTab = "top_songs";
   els.channelCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
 
   try {
-    const data = await apiRequest(`/api/channel?url=${encodeURIComponent(channelUrl)}`);
-    els.channelTitle.textContent = data.channel_title || label;
-    currentChannelTracks = data.results || [];
-    els.btnChannelAddAll.disabled = currentChannelTracks.length === 0;
-    for (const track of currentChannelTracks) {
-      const li = document.createElement("li");
-      li.className = "track-item";
-
-      if (isSafeHttpUrl(track.thumbnail_url)) {
-        const img = document.createElement("img");
-        img.className = "track-thumb";
-        img.src = track.thumbnail_url;
-        img.alt = "";
-        li.appendChild(img);
-      }
-
-      const info = document.createElement("div");
-      info.className = "track-info";
-      const title = document.createElement("a");
-      title.className = "track-title";
-      title.textContent = track.title;
-      if (isSafeHttpUrl(track.webpage_url)) {
-        title.href = track.webpage_url;
-        title.target = "_blank";
-        title.rel = "noopener noreferrer";
-      }
-      const sub = document.createElement("div");
-      sub.className = "track-sub";
-      sub.textContent = formatDuration(track.duration);
-      info.append(title, sub);
-      li.appendChild(info);
-
-      const addBtn = document.createElement("button");
-      addBtn.type = "button";
-      addBtn.className = "btn btn-primary btn-sm";
-      addBtn.textContent = "В очередь";
-      addBtn.addEventListener("click", async () => {
-        addBtn.disabled = true;
-        try {
-          await apiRequest("/api/queue/add", {
-            method: "POST",
-            body: JSON.stringify({ track }),
-          });
-          showToast(`Добавлено: ${track.title}`);
-          await refreshMe();
-        } catch (err) {
-          showToast(err.message, true);
-        } finally {
-          addBtn.disabled = false;
-        }
-      });
-      li.appendChild(addBtn);
-      els.channelResults.appendChild(li);
-    }
+    const qs = new URLSearchParams(params);
+    const data = await apiRequest(`/api/artist?${qs.toString()}`);
+    currentArtistData = data;
+    renderArtistView();
   } catch (err) {
     showToast(err.message, true);
   } finally {
@@ -537,7 +714,21 @@ function connectWebSocket() {
   });
 }
 
+function updateSearchSourceUI() {
+  els.srcYtmusic.classList.toggle("active", searchSource === "ytmusic");
+  els.srcYoutube.classList.toggle("active", searchSource === "youtube");
+}
+
 function bindEvents() {
+  updateSearchSourceUI();
+  for (const btn of [els.srcYtmusic, els.srcYoutube]) {
+    btn.addEventListener("click", () => {
+      searchSource = btn.dataset.source;
+      localStorage.setItem("loogika_search_source", searchSource);
+      updateSearchSourceUI();
+    });
+  }
+
   els.searchInput.addEventListener("input", () => {
     const val = els.searchInput.value.trim();
     els.searchSubmit.textContent = /^https?:\/\//i.test(val) ? "Добавить" : "Найти";
@@ -565,9 +756,9 @@ function bindEvents() {
       } else {
         const data = await apiRequest("/api/search", {
           method: "POST",
-          body: JSON.stringify({ query }),
+          body: JSON.stringify({ query, source: searchSource }),
         });
-        renderSearchResults(data.results || []);
+        renderSearchResults(data.results || [], data.artists || []);
       }
     } catch (err) {
       showToast(err.message, true);
@@ -633,22 +824,37 @@ function bindEvents() {
 
   els.btnChannelClose.addEventListener("click", () => {
     els.channelCard.classList.add("hidden");
-    currentChannelTracks = [];
+    currentBatchTracks = [];
+    currentArtistData = null;
+  });
+
+  els.btnChannelBack.addEventListener("click", () => {
+    if (currentArtistData) {
+      renderArtistView();
+    }
+  });
+
+  els.tabTopSongs.addEventListener("click", () => {
+    currentArtistTab = "top_songs";
+    renderArtistView();
+  });
+
+  els.tabReleases.addEventListener("click", () => {
+    currentArtistTab = "releases";
+    renderArtistView();
   });
 
   els.btnChannelAddAll.addEventListener("click", async () => {
-    if (!currentChannelTracks.length) return;
+    if (!currentBatchTracks.length) return;
     els.btnChannelAddAll.disabled = true;
-    let added = 0;
     try {
-      for (const track of currentChannelTracks) {
-        await apiRequest("/api/queue/add", {
-          method: "POST",
-          body: JSON.stringify({ track }),
-        });
-        added += 1;
-      }
-      showToast(`Добавлено треков: ${added}`);
+      const data = await apiRequest("/api/queue/add-batch", {
+        method: "POST",
+        body: JSON.stringify({ tracks: currentBatchTracks.slice(0, 50) }),
+      });
+      state.player = data.state;
+      renderPlayer();
+      showToast(`Добавлено треков: ${data.added}`);
       await refreshMe();
     } catch (err) {
       showToast(err.message, true);

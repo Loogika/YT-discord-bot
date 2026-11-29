@@ -84,6 +84,10 @@
       <section class="card search-card">
         <div class="card-header">
           <h2>Поиск и добавление</h2>
+          <div class="segmented" role="group" aria-label="Источник поиска">
+            <button id="src-ytmusic" class="segmented-btn active" type="button" data-source="ytmusic">YouTube Music</button>
+            <button id="src-youtube" class="segmented-btn" type="button" data-source="youtube">YouTube</button>
+          </div>
         </div>
         <form id="search-form" class="search-form">
           <input
@@ -96,7 +100,8 @@
           />
           <button id="search-submit" class="btn btn-primary" type="submit">Найти</button>
         </form>
-        <div id="search-loading" class="muted hidden">Ищем треки на YouTube...</div>
+        <div id="search-loading" class="muted hidden">Ищем треки...</div>
+        <div id="search-artists" class="artist-chips hidden"></div>
         <ul id="search-results" class="track-list"></ul>
       </section>
 
@@ -111,14 +116,34 @@
 
       <section id="channel-card" class="card channel-card hidden">
         <div class="card-header">
-          <h2 id="channel-title">Автор</h2>
+          <div class="artist-header">
+            <img id="channel-avatar" class="avatar hidden" alt="" />
+            <h2 id="channel-title">Автор</h2>
+            <span id="channel-source-badge" class="badge">YouTube Music</span>
+          </div>
           <div class="controls-buttons">
+            <button id="btn-channel-back" class="btn btn-secondary btn-sm hidden" type="button">← Назад к артисту</button>
             <button id="btn-channel-add-all" class="btn btn-primary btn-sm" type="button">Добавить все</button>
             <button id="btn-channel-close" class="btn btn-secondary btn-sm" type="button">Закрыть</button>
           </div>
         </div>
+
+        <div id="channel-tabs" class="segmented hidden" role="tablist">
+          <button id="tab-top-songs" class="segmented-btn active" type="button">Популярные треки</button>
+          <button id="tab-releases" class="segmented-btn" type="button">Альбомы и синглы</button>
+        </div>
+
+        <div id="album-header" class="album-header hidden">
+          <img id="album-cover" class="album-cover hidden" alt="" />
+          <div class="album-meta">
+            <div id="album-title" class="np-title"></div>
+            <div id="album-subtitle" class="muted"></div>
+          </div>
+        </div>
+
         <div id="channel-loading" class="muted hidden">Загружаем треки автора...</div>
         <ul id="channel-results" class="track-list"></ul>
+        <div id="channel-releases" class="releases-grid hidden"></div>
       </section>
     </div>
   </div>

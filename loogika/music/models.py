@@ -13,6 +13,10 @@ class Track:
     uploader: str | None = None
     thumbnail_url: str | None = None
     channel_url: str | None = None
+    video_id: str | None = None
+    channel_id: str | None = None
+    artist: str | None = None
+    artist_id: str | None = None
     queue_id: str = field(default_factory=lambda: uuid4().hex)
 
     def to_dict(self) -> dict[str, Any]:
@@ -26,6 +30,10 @@ class Track:
             "uploader": self.uploader,
             "thumbnail_url": self.thumbnail_url,
             "channel_url": self.channel_url,
+            "video_id": self.video_id,
+            "channel_id": self.channel_id,
+            "artist": self.artist,
+            "artist_id": self.artist_id,
         }
 
 

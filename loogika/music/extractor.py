@@ -86,6 +86,10 @@ class TrackExtractor:
                     uploader=t.uploader,
                     thumbnail_url=t.thumbnail_url,
                     channel_url=t.channel_url,
+                    video_id=t.video_id,
+                    channel_id=t.channel_id,
+                    artist=t.artist,
+                    artist_id=t.artist_id,
                 )
                 for t in cached_tracks
             )
@@ -357,4 +361,7 @@ class TrackExtractor:
             uploader=data.get("uploader") or data.get("channel") or fallback_uploader,
             thumbnail_url=cls._extract_thumbnail_url(data, webpage_url),
             channel_url=data.get("channel_url") or data.get("uploader_url") or fallback_channel_url,
+            video_id=data.get("id"),
+            channel_id=data.get("channel_id"),
+            artist=data.get("artist") or data.get("creator"),
         )

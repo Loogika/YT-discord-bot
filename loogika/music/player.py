@@ -192,6 +192,24 @@ class GuildPlayer:
         self._notify_state_changed()
         return track, tracks_ahead
 
+    def enqueue_tracks(self, tracks: list[Track] | tuple[Track, ...]) -> int:
+        if not tracks:
+            return 0
+        self._queue.extend(tracks)
+        self._queue_ready.set()
+        self._ensure_worker()
+        logger.info(
+            "Batch tracks added to queue",
+            extra={
+                "event": "queue.tracks.added_batch",
+                "guild_id": self.guild_id,
+                "added_count": len(tracks),
+                "queue_size": len(self._queue),
+            },
+        )
+        self._notify_state_changed()
+        return len(tracks)
+
     def queue_snapshot(self) -> tuple[Track, ...]:
         return tuple(self._queue)
 
