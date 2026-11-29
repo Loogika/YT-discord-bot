@@ -56,6 +56,7 @@ body {
 }
 
 .app-shell {
+  width: 100%;
   max-width: 1120px;
   margin: 0 auto;
   padding: 1rem;
@@ -118,13 +119,13 @@ body {
 
 .content-grid {
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1rem;
 }
 
 @media (min-width: 860px) {
   .content-grid {
-    grid-template-columns: 1.05fr 0.95fr;
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
   }
   .now-playing-card {
     grid-column: 1 / -1;
@@ -132,6 +133,7 @@ body {
 }
 
 .card {
+  min-width: 0;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -170,7 +172,7 @@ body {
 
 .np-meta {
   flex: 1;
-  min-width: 220px;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
@@ -181,6 +183,7 @@ body {
   font-weight: 600;
   font-size: 1.05rem;
   text-decoration: none;
+  overflow-wrap: anywhere;
 }
 
 .np-title:hover {
@@ -306,12 +309,14 @@ body {
   list-style: none;
   margin: 0;
   padding: 0;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
 }
 
 .track-item {
+  min-width: 0;
   background: var(--surface-alt);
   border: 1px solid var(--border);
   border-radius: 8px;
