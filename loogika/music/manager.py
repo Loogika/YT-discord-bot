@@ -34,11 +34,11 @@ class PlayerManager:
     def find(self, guild_id: int) -> GuildPlayer | None:
         return self._players.get(guild_id)
 
-    async def remove(self, guild_id: int) -> bool:
+    async def remove(self, guild_id: int, *, disconnect_voice: bool = True) -> bool:
         player = self._players.pop(guild_id, None)
         if player is None:
             return False
-        disconnected = await player.close()
+        disconnected = await player.close(disconnect_voice=disconnect_voice)
         logger.info(
             "Guild player removed",
             extra={

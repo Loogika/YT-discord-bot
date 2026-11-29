@@ -224,7 +224,7 @@ class GuildPlayer:
             )
         return had_tracks
 
-    async def close(self) -> bool:
+    async def close(self, *, disconnect_voice: bool = True) -> bool:
         connected = self._voice_client is not None
         self.stop()
 
@@ -237,12 +237,17 @@ class GuildPlayer:
             self._worker_task = None
 
         if self._voice_client:
-            await self._voice_client.disconnect(force=True)
+            if disconnect_voice and self._voice_client.is_connected():
+                await self._voice_client.disconnect(force=True)
             self._voice_client = None
 
         logger.info(
             "Guild player closed",
-            extra={"event": "player.closed", "guild_id": self.guild_id},
+            extra={
+                "event": "player.closed",
+                "guild_id": self.guild_id,
+                "disconnect_voice": disconnect_voice,
+            },
         )
         return connected
 

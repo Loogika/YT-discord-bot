@@ -51,6 +51,7 @@ class FakeVoiceClient:
         self.play_calls = 0
         self.play_started = asyncio.Event()
         self.playing = False
+        self.disconnect_calls = 0
 
     def is_connected(self) -> bool:
         return True
@@ -70,7 +71,7 @@ class FakeVoiceClient:
         self.play_started.set()
 
     async def disconnect(self, *, force: bool = False) -> None:
-        pass
+        self.disconnect_calls += 1
 
 
 class FakeSource:
@@ -223,6 +224,17 @@ class GuildPlayerTests(unittest.IsolatedAsyncioTestCase):
                 "Accept: */*\r\n",
             ],
         )
+
+    async def test_close_skips_voice_disconnect_when_disabled(self) -> None:
+        extractor = FakeExtractor()
+        voice_client = FakeVoiceClient()
+        player = GuildPlayer(1, extractor)  # type: ignore[arg-type]
+        player.bind_voice_client(voice_client)  # type: ignore[arg-type]
+
+        connected = await player.close(disconnect_voice=False)
+
+        self.assertTrue(connected)
+        self.assertEqual(voice_client.disconnect_calls, 0)
 
 
 if __name__ == "__main__":

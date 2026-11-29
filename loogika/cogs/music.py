@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import time
 from typing import TYPE_CHECKING
@@ -22,6 +23,9 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+EMPTY_CHANNEL_TIMEOUT_SECONDS = 30
+IDLE_TIMEOUT_SECONDS = 180
+
 EFFECT_CHOICES = [
     app_commands.Choice(name=key.capitalize() if key != "crushed" else "Crushed MP3", value=key)
     for key in AUDIO_EFFECTS
@@ -33,6 +37,108 @@ class MusicCog(commands.Cog):
         self.bot = bot
         self._guild_channels: dict[int, int] = {}
         self._now_playing_views: dict[int, NowPlayingView] = {}
+        self._idle_tasks: dict[int, asyncio.Task[None]] = {}
+        self._empty_channel_tasks: dict[int, asyncio.Task[None]] = {}
+
+    async def cog_unload(self) -> None:
+        for task in (*self._idle_tasks.values(), *self._empty_channel_tasks.values()):
+            task.cancel()
+        self._idle_tasks.clear()
+        self._empty_channel_tasks.clear()
+
+    @staticmethod
+    def _cancel_timer(tasks: dict[int, asyncio.Task[None]], guild_id: int) -> None:
+        task = tasks.pop(guild_id, None)
+        if task is not None and not task.done():
+            task.cancel()
+
+    def _schedule_idle_disconnect(self, guild_id: int) -> None:
+        self._cancel_timer(self._idle_tasks, guild_id)
+
+        async def _wait_and_leave() -> None:
+            try:
+                await asyncio.sleep(IDLE_TIMEOUT_SECONDS)
+                player = self.bot.players.find(guild_id)
+                if (
+                    player is None
+                    or player.current_track is not None
+                    or player.queue_snapshot()
+                    or player.is_paused()
+                ):
+                    return
+                logger.info(
+                    "Auto-disconnecting due to inactivity",
+                    extra={"event": "voice.auto_leave.idle", "guild_id": guild_id},
+                )
+                await self._disconnect_and_cleanup(
+                    guild_id,
+                    notify_message="Left the voice channel due to inactivity.",
+                )
+            except asyncio.CancelledError:
+                return
+            finally:
+                if self._idle_tasks.get(guild_id) is asyncio.current_task():
+                    self._idle_tasks.pop(guild_id, None)
+
+        self._idle_tasks[guild_id] = asyncio.create_task(
+            _wait_and_leave(),
+            name=f"music-idle-leave-{guild_id}",
+        )
+
+    def _schedule_empty_channel_disconnect(self, guild_id: int) -> None:
+        if guild_id in self._empty_channel_tasks and not self._empty_channel_tasks[guild_id].done():
+            return
+
+        async def _wait_and_leave() -> None:
+            try:
+                await asyncio.sleep(EMPTY_CHANNEL_TIMEOUT_SECONDS)
+                guild = self.bot.get_guild(guild_id)
+                voice_client = guild.voice_client if guild else None
+                channel = getattr(voice_client, "channel", None)
+                if channel is not None and any(not m.bot for m in channel.members):
+                    return
+                logger.info(
+                    "Auto-disconnecting because voice channel is empty",
+                    extra={"event": "voice.auto_leave.empty", "guild_id": guild_id},
+                )
+                await self._disconnect_and_cleanup(
+                    guild_id,
+                    notify_message="Left the voice channel because everyone left.",
+                )
+            except asyncio.CancelledError:
+                return
+            finally:
+                if self._empty_channel_tasks.get(guild_id) is asyncio.current_task():
+                    self._empty_channel_tasks.pop(guild_id, None)
+
+        self._empty_channel_tasks[guild_id] = asyncio.create_task(
+            _wait_and_leave(),
+            name=f"music-empty-leave-{guild_id}",
+        )
+
+    async def _disconnect_and_cleanup(
+        self,
+        guild_id: int,
+        *,
+        disconnect_voice: bool = True,
+        notify_message: str | None = None,
+    ) -> bool:
+        self._cancel_timer(self._idle_tasks, guild_id)
+        self._cancel_timer(self._empty_channel_tasks, guild_id)
+        await self._disable_now_playing_view(guild_id)
+        channel_id = self._guild_channels.pop(guild_id, None)
+        disconnected = await self.bot.players.remove(
+            guild_id,
+            disconnect_voice=disconnect_voice,
+        )
+        if disconnected and notify_message and channel_id is not None:
+            channel = self.bot.get_channel(channel_id)
+            if isinstance(channel, discord.abc.Messageable):
+                try:
+                    await channel.send(notify_message)
+                except discord.HTTPException:
+                    pass
+        return disconnected
 
     def _get_player(self, interaction: discord.Interaction) -> GuildPlayer | None:
         if interaction.guild is None:
@@ -50,6 +156,7 @@ class MusicCog(commands.Cog):
         track: Track,
         effect: AudioEffect,
     ) -> None:
+        self._cancel_timer(self._idle_tasks, guild_id)
         await self._disable_now_playing_view(guild_id)
 
         channel_id = self._guild_channels.get(guild_id)
@@ -99,9 +206,15 @@ class MusicCog(commands.Cog):
 
     async def _on_track_finished(self, guild_id: int, _track: Track, _was_skipped: bool) -> None:
         await self._disable_now_playing_view(guild_id)
+        player = self.bot.players.find(guild_id)
+        if player is not None and player.current_track is None and not player.queue_snapshot():
+            self._schedule_idle_disconnect(guild_id)
 
     async def _on_track_failed(self, guild_id: int, track: Track, _error: Exception) -> None:
         await self._disable_now_playing_view(guild_id)
+        player = self.bot.players.find(guild_id)
+        if player is not None and player.current_track is None and not player.queue_snapshot():
+            self._schedule_idle_disconnect(guild_id)
         channel_id = self._guild_channels.get(guild_id)
         if channel_id is None:
             return
@@ -160,6 +273,8 @@ class MusicCog(commands.Cog):
             await voice_client.move_to(user_voice.channel)
 
         guild_id = interaction.guild.id
+        self._cancel_timer(self._idle_tasks, guild_id)
+        self._cancel_timer(self._empty_channel_tasks, guild_id)
         player = self.bot.players.get(guild_id)
         player.set_callbacks(
             on_track_started=lambda track, effect, gid=guild_id: self._send_now_playing(
@@ -220,13 +335,30 @@ class MusicCog(commands.Cog):
         before: discord.VoiceState,
         after: discord.VoiceState,
     ) -> None:
-        if self.bot.user is None or member.id != self.bot.user.id:
+        guild_id = member.guild.id
+        if self.bot.user is not None and member.id == self.bot.user.id:
+            if before.channel is not None and after.channel is None:
+                await self._disconnect_and_cleanup(guild_id, disconnect_voice=False)
+            elif after.channel is not None:
+                if any(not m.bot for m in after.channel.members):
+                    self._cancel_timer(self._empty_channel_tasks, guild_id)
+                else:
+                    self._schedule_empty_channel_disconnect(guild_id)
             return
-        if before.channel is not None and after.channel is None:
-            guild_id = member.guild.id
-            await self._disable_now_playing_view(guild_id)
-            self._guild_channels.pop(guild_id, None)
-            await self.bot.players.remove(guild_id)
+
+        if member.bot:
+            return
+
+        voice_client = member.guild.voice_client
+        bot_channel = getattr(voice_client, "channel", None)
+        if bot_channel is None:
+            return
+
+        if after.channel == bot_channel:
+            self._cancel_timer(self._empty_channel_tasks, guild_id)
+        elif before.channel == bot_channel:
+            if not any(not m.bot for m in bot_channel.members):
+                self._schedule_empty_channel_disconnect(guild_id)
 
     @app_commands.command(
         name="play",
@@ -360,6 +492,7 @@ class MusicCog(commands.Cog):
             return
         if interaction.guild_id is not None:
             await self._disable_now_playing_view(interaction.guild_id)
+            self._schedule_idle_disconnect(interaction.guild_id)
         await interaction.response.send_message("Playback stopped and queue cleared.")
 
     @app_commands.command(name="effect", description="Set the audio effect for upcoming tracks")
@@ -453,9 +586,7 @@ class MusicCog(commands.Cog):
             )
             return
 
-        await self._disable_now_playing_view(interaction.guild.id)
-        self._guild_channels.pop(interaction.guild.id, None)
-        disconnected = await self.bot.players.remove(interaction.guild.id)
+        disconnected = await self._disconnect_and_cleanup(interaction.guild.id)
         if not disconnected:
             await interaction.response.send_message(
                 "I am not connected to a voice channel.",
