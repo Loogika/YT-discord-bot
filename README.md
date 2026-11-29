@@ -25,6 +25,11 @@ DISCORD_GUILD_ID=your_test_server_id
 python bot.py
 ```
 
+> [!IMPORTANT]
+> **Silent voice / no audio with `discord.py 2.7.1`:** `requirements.txt` pins `davey>=0.1.0,<0.2.0`. Newer `davey>=0.2.0` releases have a DAVE E2EE key-transition issue with `discord.py 2.7.1` where the green speaking ring lights up in Discord, but listeners hear silence. Keep `davey` on `0.1.x` (tested with `0.1.7`).
+>
+> **YouTube `403 Forbidden` on VPS/datacenter IPs:** `yt-dlp` HTTP headers are forwarded to `ffmpeg`, and the fallback strategy automatically retries using `web_safari` / `android` YouTube player clients if the primary `opus` stream fails to start.
+
 ## Docker Compose
 
 The runtime image contains Python, FFmpeg, Deno, and the yt-dlp EJS components.
