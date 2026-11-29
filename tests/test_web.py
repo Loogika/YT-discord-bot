@@ -1,0 +1,231 @@
+import asyncio
+import unittest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
+
+from aiohttp.test_utils import TestClient, TestServer
+
+from loogika.config import Settings
+from loogika.music.manager import PlayerManager
+from loogika.music.models import Track
+from loogika.web.auth import SESSION_COOKIE_NAME, sign_token, verify_token
+from loogika.web.server import WebServer
+
+
+class FakeWebExtractor:
+    async def search_tracks(
+        self,
+        query: str,
+        requested_by: str,
+        limit: int = 10,
+        *,
+        requested_by_id: int | None = None,
+    ) -> tuple[Track, ...]:
+        return (
+            Track(
+                title=f"Result for {query}",
+                webpage_url="https://www.youtube.com/watch?v=abc",
+                requested_by=requested_by,
+                requested_by_id=requested_by_id,
+                duration=120,
+            ),
+        )
+
+    async def find_track(
+        self,
+        query: str,
+        requested_by: str,
+        *,
+        requested_by_id: int | None = None,
+    ) -> Track:
+        return Track(
+            title="Direct Track",
+            webpage_url=query,
+            requested_by=requested_by,
+            requested_by_id=requested_by_id,
+            duration=180,
+        )
+
+
+class WebServerTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self) -> None:
+        self.secret = "test-session-secret"
+        self.public_url = "https://music.loogika.ru"
+        self.settings = Settings(
+            token="bot-token",
+            guild_id=1,
+            web_enabled=True,
+            web_public_url=self.public_url,
+            discord_client_id="client-id",
+            discord_client_secret="client-secret",
+            web_session_secret=self.secret,
+        )
+        self.voice_channel = SimpleNamespace(id=10, name="Music", members=[])
+        self.user_voice = SimpleNamespace(channel=self.voice_channel)
+        self.member = SimpleNamespace(id=42, voice=self.user_voice)
+        self.voice_channel.members = [self.member]
+
+        self.voice_client = MagicMock()
+        self.voice_client.is_connected = MagicMock(return_value=True)
+        self.voice_client.is_playing = MagicMock(return_value=True)
+        self.voice_client.is_paused = MagicMock(return_value=False)
+        self.voice_client.disconnect = AsyncMock()
+        self.voice_client.channel = self.voice_channel
+
+        self.guild = MagicMock()
+        self.guild.id = 1
+        self.guild.name = "Test Guild"
+        self.guild.voice_client = self.voice_client
+        self.guild.voice_channels = [self.voice_channel]
+        self.guild.get_member = MagicMock(return_value=self.member)
+
+        self.bot = MagicMock()
+        self.bot.settings = self.settings
+        self.bot.players = PlayerManager(FakeWebExtractor())  # type: ignore[arg-type]
+        self.bot.get_guild = MagicMock(return_value=self.guild)
+        self.bot.guilds = [self.guild]
+        self.bot.get_cog = MagicMock(return_value=None)
+
+        self.web_server = WebServer(self.bot)
+        self._unsubscribe = self.bot.players.subscribe(self.web_server._on_state_changed)
+        self.client = TestClient(TestServer(self.web_server.app))
+        await self.client.start_server()
+
+    async def asyncTearDown(self) -> None:
+        self._unsubscribe()
+        await self.client.close()
+        await self.bot.players.close()
+
+    def _auth_cookies(self, user_id: int = 42) -> dict[str, str]:
+        token = sign_token(
+            {"uid": str(user_id), "username": "alice", "global_name": "Alice", "avatar": None},
+            self.secret,
+            ttl_seconds=3600,
+        )
+        return {SESSION_COOKIE_NAME: token}
+
+    def test_hmac_token_validation(self) -> None:
+        token = sign_token({"uid": "42"}, self.secret, ttl_seconds=60)
+        self.assertEqual(verify_token(token, self.secret)["uid"], "42")  # type: ignore[index]
+
+        tampered = token[:-4] + "aaaa"
+        self.assertIsNone(verify_token(tampered, self.secret))
+
+        expired = sign_token({"uid": "42"}, self.secret, ttl_seconds=-10)
+        self.assertIsNone(verify_token(expired, self.secret))
+
+    async def test_requires_auth_and_valid_origin(self) -> None:
+        resp = await self.client.get("/api/state")
+        self.assertEqual(resp.status, 401)
+
+        resp_bad_origin = await self.client.post(
+            "/api/player/skip",
+            cookies=self._auth_cookies(),
+            headers={"Origin": "https://evil.example"},
+        )
+        self.assertEqual(resp_bad_origin.status, 403)
+
+    async def test_denies_control_outside_voice_channel(self) -> None:
+        self.member.voice = None
+        self.voice_channel.members = []
+
+        resp = await self.client.post(
+            "/api/player/skip",
+            cookies=self._auth_cookies(),
+            headers={"Origin": self.public_url},
+        )
+        self.assertEqual(resp.status, 403)
+
+    async def test_queue_crud_effect_and_skip(self) -> None:
+        player = self.bot.players.get(1)
+        player.bind_voice_client(self.voice_client)
+
+        headers = {"Origin": self.public_url}
+        cookies = self._auth_cookies()
+
+        # Keep _play pending so track 1 stays current while tracks 2 and 3 remain queued
+        async def hold_play(_track: Track) -> None:
+            await asyncio.sleep(10)
+
+        with patch.object(player, "_play", new=hold_play):
+            resp_add1 = await self.client.post(
+                "/api/queue/add",
+                json={"url": "https://www.youtube.com/watch?v=1"},
+                cookies=cookies,
+                headers=headers,
+            )
+            self.assertEqual(resp_add1.status, 200)
+
+            resp_add2 = await self.client.post(
+                "/api/queue/add",
+                json={"url": "https://www.youtube.com/watch?v=2"},
+                cookies=cookies,
+                headers=headers,
+            )
+            self.assertEqual(resp_add2.status, 200)
+            t2_id = (await resp_add2.json())["track"]["queue_id"]
+
+            resp_add3 = await self.client.post(
+                "/api/queue/add",
+                json={"url": "https://www.youtube.com/watch?v=3"},
+                cookies=cookies,
+                headers=headers,
+            )
+            self.assertEqual(resp_add3.status, 200)
+            t3_id = (await resp_add3.json())["track"]["queue_id"]
+
+            resp_reorder = await self.client.patch(
+                "/api/queue/reorder",
+                json={"ordered_ids": [t3_id, t2_id]},
+                cookies=cookies,
+                headers=headers,
+            )
+            self.assertEqual(resp_reorder.status, 200)
+            reordered_queue = (await resp_reorder.json())["state"]["queue"]
+            self.assertEqual([t["queue_id"] for t in reordered_queue], [t3_id, t2_id])
+
+            resp_del = await self.client.delete(
+                f"/api/queue/{t3_id}",
+                cookies=cookies,
+                headers=headers,
+            )
+            self.assertEqual(resp_del.status, 200)
+
+            resp_eff = await self.client.post(
+                "/api/player/effect",
+                json={"effect": "radio"},
+                cookies=cookies,
+                headers=headers,
+            )
+            self.assertEqual(resp_eff.status, 200)
+            self.assertEqual((await resp_eff.json())["effect"], "radio")
+
+            resp_skip = await self.client.post(
+                "/api/player/skip",
+                cookies=cookies,
+                headers=headers,
+            )
+            self.assertEqual(resp_skip.status, 200)
+
+    async def test_websocket_receives_snapshot_and_updates(self) -> None:
+        player = self.bot.players.get(1)
+        cookies = self._auth_cookies()
+        cookie_header = f"{SESSION_COOKIE_NAME}={cookies[SESSION_COOKIE_NAME]}"
+        async with self.client.ws_connect("/ws", headers={"Cookie": cookie_header}) as ws:
+            snapshot = await ws.receive_json()
+            self.assertEqual(snapshot["type"], "state_snapshot")
+
+            await self.client.post(
+                "/api/player/effect",
+                json={"effect": "phone"},
+                cookies=cookies,
+                headers={"Origin": self.public_url},
+            )
+            update = await ws.receive_json(timeout=2)
+            self.assertEqual(update["type"], "state_update")
+            self.assertEqual(update["state"]["effect"], "phone")
+        self.assertEqual(player.audio_effect.name, "phone")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -5,6 +5,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable
+from typing import Any
 
 import discord
 
@@ -27,6 +28,7 @@ MIN_DURATION_FOR_EOF_RETRY_SECONDS = 10
 TrackStartedCallback = Callable[[Track, AudioEffect], Awaitable[None]]
 TrackFinishedCallback = Callable[[Track, bool], Awaitable[None]]
 TrackFailedCallback = Callable[[Track, Exception], Awaitable[None]]
+StateChangedCallback = Callable[[int], Awaitable[None]]
 
 
 def build_ffmpeg_before_options(
@@ -98,7 +100,13 @@ class PlaybackInterruptedError(RuntimeError):
 
 
 class GuildPlayer:
-    def __init__(self, guild_id: int, extractor: TrackExtractor) -> None:
+    def __init__(
+        self,
+        guild_id: int,
+        extractor: TrackExtractor,
+        *,
+        on_state_changed: StateChangedCallback | None = None,
+    ) -> None:
         self.guild_id = guild_id
         self.extractor = extractor
         self.current_track: Track | None = None
@@ -114,7 +122,9 @@ class GuildPlayer:
         self._on_track_started: TrackStartedCallback | None = None
         self._on_track_finished: TrackFinishedCallback | None = None
         self._on_track_failed: TrackFailedCallback | None = None
+        self._on_state_changed: StateChangedCallback | None = on_state_changed
         self._track_started_emitted = False
+        self._current_elapsed_offset = 0.0
         self.playback_state = "idle"
 
     def set_callbacks(
@@ -148,6 +158,7 @@ class GuildPlayer:
         self._ensure_worker()
         if self._queue:
             self._queue_ready.set()
+        self._notify_state_changed()
 
     async def enqueue(
         self,
@@ -178,10 +189,107 @@ class GuildPlayer:
                 "queue_size": len(self._queue),
             },
         )
+        self._notify_state_changed()
         return track, tracks_ahead
 
     def queue_snapshot(self) -> tuple[Track, ...]:
         return tuple(self._queue)
+
+    @property
+    def current_elapsed_seconds(self) -> float:
+        source = self._active_source
+        source_elapsed = source.elapsed_seconds if isinstance(source, StartupTrackingSource) else 0.0
+        return self._current_elapsed_offset + source_elapsed
+
+    def remove_track(self, queue_id: str) -> Track | None:
+        items = list(self._queue)
+        for index, track in enumerate(items):
+            if track.queue_id == queue_id:
+                removed = items.pop(index)
+                self._queue = deque(items)
+                self._notify_state_changed()
+                return removed
+        return None
+
+    def move_track(self, queue_id: str, to_index: int) -> bool:
+        items = list(self._queue)
+        if to_index < 0 or to_index >= len(items):
+            return False
+        from_index = next(
+            (idx for idx, track in enumerate(items) if track.queue_id == queue_id),
+            None,
+        )
+        if from_index is None:
+            return False
+        if from_index == to_index:
+            return True
+        track = items.pop(from_index)
+        items.insert(to_index, track)
+        self._queue = deque(items)
+        self._notify_state_changed()
+        return True
+
+    def reorder_queue(self, ordered_ids: list[str]) -> bool:
+        items = list(self._queue)
+        if not items:
+            return False
+        by_id = {track.queue_id: track for track in items}
+        reordered: list[Track] = []
+        seen: set[str] = set()
+        for queue_id in ordered_ids:
+            if queue_id in by_id and queue_id not in seen:
+                reordered.append(by_id[queue_id])
+                seen.add(queue_id)
+        for track in items:
+            if track.queue_id not in seen:
+                reordered.append(track)
+        self._queue = deque(reordered)
+        self._notify_state_changed()
+        return True
+
+    def clear_queue(self) -> int:
+        count = len(self._queue)
+        if count == 0:
+            return 0
+        self._queue.clear()
+        self._notify_state_changed()
+        return count
+
+    def get_state(self) -> dict[str, Any]:
+        if self.current_track is None:
+            status = "idle"
+        elif self.is_paused():
+            status = "paused"
+        elif self.playback_state == "resolving":
+            status = "loading"
+        else:
+            status = "playing"
+
+        current_payload: dict[str, Any] | None = None
+        if self.current_track is not None:
+            current_payload = {
+                **self.current_track.to_dict(),
+                "elapsed_seconds": round(self.current_elapsed_seconds, 1),
+            }
+
+        voice_channel_payload: dict[str, str] | None = None
+        vc = self._voice_client
+        if vc is not None and vc.is_connected():
+            channel = getattr(vc, "channel", None)
+            if channel is not None:
+                voice_channel_payload = {
+                    "id": str(channel.id),
+                    "name": channel.name,
+                }
+
+        return {
+            "guild_id": str(self.guild_id),
+            "status": status,
+            "current_track": current_payload,
+            "queue": [track.to_dict() for track in self._queue],
+            "effect": self.audio_effect.name,
+            "voice_channel": voice_channel_payload,
+        }
 
     def set_audio_effect(self, effect: AudioEffect) -> None:
         self.audio_effect = effect
@@ -193,6 +301,7 @@ class GuildPlayer:
                 "audio_effect": effect.name,
             },
         )
+        self._notify_state_changed()
 
     def skip(self) -> bool:
         if self.current_track is None:
@@ -219,6 +328,7 @@ class GuildPlayer:
             "Playback paused",
             extra={"event": "playback.paused", "guild_id": self.guild_id},
         )
+        self._notify_state_changed()
         return True
 
     def resume(self) -> bool:
@@ -230,6 +340,7 @@ class GuildPlayer:
             "Playback resumed",
             extra={"event": "playback.resumed", "guild_id": self.guild_id},
         )
+        self._notify_state_changed()
         return True
 
     def stop(self) -> bool:
@@ -242,6 +353,7 @@ class GuildPlayer:
                 "Playback stopped and queue cleared",
                 extra={"event": "playback.stopped", "guild_id": self.guild_id},
             )
+            self._notify_state_changed()
         return had_tracks
 
     async def close(self, *, disconnect_voice: bool = True) -> bool:
@@ -291,7 +403,9 @@ class GuildPlayer:
                 self.current_track = track
                 self._cancel_current = False
                 self._track_started_emitted = False
+                self._current_elapsed_offset = 0.0
                 self.playback_state = "resolving"
+                self._notify_state_changed()
                 cancelled = False
                 try:
                     await self._play(track)
@@ -312,8 +426,10 @@ class GuildPlayer:
                     was_started = self._track_started_emitted
                     was_skipped = self._cancel_current
                     self._track_started_emitted = False
+                    self._current_elapsed_offset = 0.0
                     self.current_track = None
                     self.playback_state = "idle"
+                    self._notify_state_changed()
                     if was_started and not cancelled:
                         await self._emit_track_finished(track, was_skipped)
 
@@ -348,6 +464,7 @@ class GuildPlayer:
                     raise
                 midstream_retries += 1
                 seek_seconds += exc.elapsed_seconds
+                self._current_elapsed_offset = seek_seconds
                 logger.warning(
                     "Recovering track after mid-stream interruption",
                     extra={
@@ -512,6 +629,7 @@ class GuildPlayer:
 
     async def _emit_track_started(self, track: Track, effect: AudioEffect) -> None:
         self._track_started_emitted = True
+        self._notify_state_changed()
         if self._on_track_started is None:
             return
         try:
@@ -554,6 +672,25 @@ class GuildPlayer:
                     "guild_id": self.guild_id,
                     "track_title": track.title,
                 },
+            )
+
+    def _notify_state_changed(self) -> None:
+        callback = self._on_state_changed
+        if callback is None:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        loop.create_task(self._run_state_callback(callback))
+
+    async def _run_state_callback(self, callback: StateChangedCallback) -> None:
+        try:
+            await callback(self.guild_id)
+        except Exception:
+            logger.exception(
+                "State change callback failed",
+                extra={"event": "playback.callback.state.failed", "guild_id": self.guild_id},
             )
 
     @staticmethod

@@ -1,4 +1,6 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import Any
+from uuid import uuid4
 
 
 @dataclass(frozen=True)
@@ -10,6 +12,19 @@ class Track:
     duration: int | None = None
     uploader: str | None = None
     thumbnail_url: str | None = None
+    queue_id: str = field(default_factory=lambda: uuid4().hex)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "queue_id": self.queue_id,
+            "title": self.title,
+            "webpage_url": self.webpage_url,
+            "requested_by": self.requested_by,
+            "requested_by_id": str(self.requested_by_id) if self.requested_by_id is not None else None,
+            "duration": self.duration,
+            "uploader": self.uploader,
+            "thumbnail_url": self.thumbnail_url,
+        }
 
 
 @dataclass(frozen=True)

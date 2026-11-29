@@ -294,6 +294,67 @@ class GuildPlayerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(connected)
         self.assertEqual(voice_client.disconnect_calls, 0)
 
+    async def test_queue_edit_methods_and_state_callback(self) -> None:
+        extractor = FakeExtractor()
+        extractor.allow_resolve.set()
+        voice_client = FakeVoiceClient()
+        state_events: list[int] = []
+
+        async def on_state(guild_id: int) -> None:
+            state_events.append(guild_id)
+
+        player = GuildPlayer(1, extractor, on_state_changed=on_state)  # type: ignore[arg-type]
+        player.bind_voice_client(voice_client)  # type: ignore[arg-type]
+
+        t1 = Track(title="First", webpage_url="https://example.com/1", requested_by="alice")
+        t2 = Track(title="Second", webpage_url="https://example.com/2", requested_by="alice")
+        t3 = Track(title="Third", webpage_url="https://example.com/3", requested_by="alice")
+
+        # Keep first track resolving so t2, t3 stay in queue.
+        extractor.allow_resolve.clear()
+        with patch("loogika.music.player.discord.FFmpegPCMAudio", return_value=FakeSource()):
+            player.enqueue_track(t1)
+            await extractor.resolve_started.wait()
+            player.enqueue_track(t2)
+            player.enqueue_track(t3)
+
+            # move_track
+            self.assertTrue(player.move_track(t3.queue_id, 0))
+            self.assertEqual([t.queue_id for t in player.queue_snapshot()], [t3.queue_id, t2.queue_id])
+            self.assertFalse(player.move_track("missing", 0))
+            self.assertFalse(player.move_track(t3.queue_id, 99))
+
+            # reorder_queue ignores stale IDs and preserves newly added tracks
+            t4 = Track(title="Fourth", webpage_url="https://example.com/4", requested_by="alice")
+            player.enqueue_track(t4)
+            self.assertTrue(player.reorder_queue(["stale-id", t2.queue_id, t3.queue_id]))
+            self.assertEqual(
+                [t.queue_id for t in player.queue_snapshot()],
+                [t2.queue_id, t3.queue_id, t4.queue_id],
+            )
+
+            # remove_track
+            self.assertIsNone(player.remove_track("missing"))
+            removed = player.remove_track(t3.queue_id)
+            self.assertIsNotNone(removed)
+            self.assertEqual(removed.queue_id, t3.queue_id)  # type: ignore[union-attr]
+
+            # clear_queue keeps current_track intact
+            cleared = player.clear_queue()
+            self.assertEqual(cleared, 2)
+            self.assertEqual(player.queue_snapshot(), ())
+            self.assertIsNotNone(player.current_track)
+
+            await asyncio.sleep(0)
+            self.assertGreater(len(state_events), 0)
+
+            state = player.get_state()
+            self.assertEqual(state["status"], "loading")
+            self.assertEqual(state["current_track"]["queue_id"], t1.queue_id)
+
+        extractor.allow_resolve.set()
+        await player.close()
+
 
 if __name__ == "__main__":
     unittest.main()

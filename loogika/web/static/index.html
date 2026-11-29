@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LoogikaBot — Music Control</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <main id="auth-screen" class="centered-screen hidden">
+    <section class="auth-card">
+      <h1>LoogikaBot</h1>
+      <p id="auth-message" class="muted">
+        Войдите через Discord, чтобы управлять музыкой и очередью на сервере.
+      </p>
+      <a id="login-btn" class="btn btn-primary" href="/auth/login">Войти через Discord</a>
+      <button id="auth-logout-btn" class="btn btn-secondary hidden" type="button">Выйти</button>
+    </section>
+  </main>
+
+  <div id="app-screen" class="app-shell hidden">
+    <header class="topbar">
+      <div class="topbar-brand">
+        <span class="brand-title">LoogikaBot</span>
+        <span id="ws-status" class="status-pill status-offline">Отключено</span>
+        <span id="voice-status" class="voice-pill">Войс: проверка...</span>
+      </div>
+      <div class="topbar-user">
+        <img id="user-avatar" class="avatar hidden" alt="" />
+        <span id="user-name" class="user-name"></span>
+        <button id="logout-btn" class="btn btn-secondary btn-sm" type="button">Выйти</button>
+      </div>
+    </header>
+
+    <div class="content-grid">
+      <section class="card now-playing-card">
+        <div class="card-header">
+          <h2>Сейчас играет</h2>
+          <span id="player-status-badge" class="badge">idle</span>
+        </div>
+
+        <div id="now-playing-empty" class="empty-state">
+          Сейчас ничего не играет. Добавьте трек ниже.
+        </div>
+
+        <div id="now-playing-body" class="now-playing-body hidden">
+          <img id="np-thumb" class="np-thumb hidden" alt="" />
+          <div class="np-meta">
+            <a id="np-title" class="np-title" target="_blank" rel="noopener noreferrer"></a>
+            <div id="np-uploader" class="muted"></div>
+            <div id="np-requester" class="muted"></div>
+
+            <div class="progress-wrap">
+              <div class="progress-bar">
+                <div id="np-progress-fill" class="progress-fill"></div>
+              </div>
+              <div class="progress-times">
+                <span id="np-elapsed">0:00</span>
+                <span id="np-duration">0:00</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="controls-row">
+          <div class="controls-buttons">
+            <button id="btn-pause-resume" class="btn btn-secondary" type="button">Пауза</button>
+            <button id="btn-skip" class="btn btn-secondary" type="button">Skip</button>
+            <button id="btn-stop" class="btn btn-danger" type="button">Stop</button>
+            <button id="btn-leave" class="btn btn-secondary" type="button">Leave</button>
+          </div>
+          <label class="effect-picker">
+            <span class="muted">Эффект:</span>
+            <select id="effect-select" class="select"></select>
+          </label>
+        </div>
+      </section>
+
+      <section class="card search-card">
+        <div class="card-header">
+          <h2>Поиск и добавление</h2>
+        </div>
+        <form id="search-form" class="search-form">
+          <input
+            id="search-input"
+            class="input"
+            type="text"
+            placeholder="Название трека или ссылка на YouTube..."
+            autocomplete="off"
+            required
+          />
+          <button id="search-submit" class="btn btn-primary" type="submit">Найти</button>
+        </form>
+        <div id="search-loading" class="muted hidden">Ищем треки на YouTube...</div>
+        <ul id="search-results" class="track-list"></ul>
+      </section>
+
+      <section class="card queue-card">
+        <div class="card-header">
+          <h2>Очередь <span id="queue-count" class="muted">(0)</span></h2>
+          <button id="btn-clear-queue" class="btn btn-danger btn-sm" type="button">Очистить</button>
+        </div>
+        <div id="queue-empty" class="empty-state">Очередь пуста.</div>
+        <ul id="queue-list" class="track-list"></ul>
+      </section>
+    </div>
+  </div>
+
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>

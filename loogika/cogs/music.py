@@ -260,50 +260,41 @@ class MusicCog(commands.Cog):
         except discord.HTTPException:
             pass
 
-    async def _connect_player(
+    async def ensure_voice_channel(
         self,
-        interaction: discord.Interaction,
-    ) -> GuildPlayer | None:
-        if interaction.guild is None:
-            await interaction.followup.send(
-                "Music commands can only be used in a server.",
-                ephemeral=True,
-            )
-            return None
+        guild: discord.Guild,
+        target_channel: discord.VoiceChannel | discord.StageChannel,
+        *,
+        text_channel_id: int | None = None,
+    ) -> GuildPlayer:
+        if text_channel_id is not None:
+            self._guild_channels[guild.id] = text_channel_id
 
-        user_voice = getattr(interaction.user, "voice", None)
-        if user_voice is None or user_voice.channel is None:
-            await interaction.followup.send("Join a voice channel first.", ephemeral=True)
-            return None
-
-        if interaction.channel_id is not None:
-            self._guild_channels[interaction.guild.id] = interaction.channel_id
-
-        voice_client = interaction.guild.voice_client
+        voice_client = guild.voice_client
         if voice_client is None:
             started_at = time.perf_counter()
             logger.info(
                 "Voice connection started",
                 extra={
                     "event": "voice.connect.started",
-                    "guild_id": interaction.guild.id,
-                    "voice_channel_id": user_voice.channel.id,
+                    "guild_id": guild.id,
+                    "voice_channel_id": target_channel.id,
                 },
             )
-            voice_client = await user_voice.channel.connect()
+            voice_client = await target_channel.connect()
             logger.info(
                 "Voice connection completed",
                 extra={
                     "event": "voice.connect.completed",
-                    "guild_id": interaction.guild.id,
-                    "voice_channel_id": user_voice.channel.id,
+                    "guild_id": guild.id,
+                    "voice_channel_id": target_channel.id,
                     "duration_ms": round((time.perf_counter() - started_at) * 1000),
                 },
             )
-        elif voice_client.channel != user_voice.channel:
-            await voice_client.move_to(user_voice.channel)
+        elif voice_client.channel != target_channel:
+            await voice_client.move_to(target_channel)
 
-        guild_id = interaction.guild.id
+        guild_id = guild.id
         self._cancel_timer(self._idle_tasks, guild_id)
         self._cancel_timer(self._empty_channel_tasks, guild_id)
         player = self.bot.players.get(guild_id)
@@ -320,6 +311,43 @@ class MusicCog(commands.Cog):
         )
         player.bind_voice_client(voice_client)
         return player
+
+    async def ensure_voice_for_member(
+        self,
+        guild: discord.Guild,
+        member: discord.abc.User,
+        *,
+        text_channel_id: int | None = None,
+    ) -> GuildPlayer:
+        user_voice = getattr(member, "voice", None)
+        if user_voice is None or user_voice.channel is None:
+            raise RuntimeError("Join a voice channel first.")
+        return await self.ensure_voice_channel(
+            guild,
+            user_voice.channel,
+            text_channel_id=text_channel_id,
+        )
+
+    async def _connect_player(
+        self,
+        interaction: discord.Interaction,
+    ) -> GuildPlayer | None:
+        if interaction.guild is None:
+            await interaction.followup.send(
+                "Music commands can only be used in a server.",
+                ephemeral=True,
+            )
+            return None
+
+        try:
+            return await self.ensure_voice_for_member(
+                interaction.guild,
+                interaction.user,
+                text_channel_id=interaction.channel_id,
+            )
+        except RuntimeError as exc:
+            await interaction.followup.send(str(exc), ephemeral=True)
+            return None
 
     async def _enqueue_selected_track(
         self,

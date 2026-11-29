@@ -6,6 +6,7 @@ from discord.ext import commands
 from loogika.config import Settings
 from loogika.music.extractor import TrackExtractor
 from loogika.music.manager import PlayerManager
+from loogika.web.server import WebServer
 
 
 logger = logging.getLogger(__name__)
@@ -19,6 +20,7 @@ class LoogikaBot(commands.Bot):
 
         self.settings = settings
         self.players = PlayerManager(TrackExtractor())
+        self.web_server: WebServer | None = None
         self._stale_commands_cleared = False
 
     async def setup_hook(self) -> None:
@@ -28,6 +30,9 @@ class LoogikaBot(commands.Bot):
             guild_id=self.settings.guild_id,
             clear_stale=self.settings.clear_stale_commands,
         )
+        if self.settings.web_enabled:
+            self.web_server = WebServer(self)
+            await self.web_server.start()
 
     def _register_admin_commands(self) -> None:
         @self.command(name="sync")
@@ -142,5 +147,8 @@ class LoogikaBot(commands.Bot):
         )
 
     async def close(self) -> None:
+        if self.web_server is not None:
+            await self.web_server.stop()
+            self.web_server = None
         await self.players.close()
         await super().close()
