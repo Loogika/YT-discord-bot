@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>LoogikaBot — Music Control</title>
-  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/styles.css?v=2" />
 </head>
 <body>
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
@@ -84,10 +84,14 @@
       <section class="card search-card">
         <div class="card-header">
           <h2>Поиск и добавление</h2>
-          <div class="segmented" role="group" aria-label="Источник поиска">
-            <button id="src-ytmusic" class="segmented-btn active" type="button" data-source="ytmusic">YouTube Music</button>
-            <button id="src-youtube" class="segmented-btn" type="button" data-source="youtube">YouTube</button>
-          </div>
+          <label class="source-switch" for="source-toggle">
+            <span id="lbl-youtube" class="switch-label">YouTube</span>
+            <input id="source-toggle" class="switch-input" type="checkbox" checked />
+            <span class="switch-track" aria-hidden="true">
+              <span class="switch-thumb"></span>
+            </span>
+            <span id="lbl-ytmusic" class="switch-label active">YouTube Music</span>
+          </label>
         </div>
         <form id="search-form" class="search-form">
           <input
@@ -148,6 +152,6 @@
     </div>
   </div>
 
-  <script type="module" src="/static/app.js"></script>
+  <script type="module" src="/static/app.js?v=2"></script>
 </body>
 </html>

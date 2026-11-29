@@ -42,8 +42,9 @@ const els = {
   searchLoading: document.getElementById("search-loading"),
   searchArtists: document.getElementById("search-artists"),
   searchResults: document.getElementById("search-results"),
-  srcYtmusic: document.getElementById("src-ytmusic"),
-  srcYoutube: document.getElementById("src-youtube"),
+  sourceToggle: document.getElementById("source-toggle"),
+  lblYoutube: document.getElementById("lbl-youtube"),
+  lblYtmusic: document.getElementById("lbl-ytmusic"),
   queueCount: document.getElementById("queue-count"),
   queueEmpty: document.getElementById("queue-empty"),
   queueList: document.getElementById("queue-list"),
@@ -715,19 +716,19 @@ function connectWebSocket() {
 }
 
 function updateSearchSourceUI() {
-  els.srcYtmusic.classList.toggle("active", searchSource === "ytmusic");
-  els.srcYoutube.classList.toggle("active", searchSource === "youtube");
+  const isYtmusic = searchSource === "ytmusic";
+  els.sourceToggle.checked = isYtmusic;
+  els.lblYtmusic.classList.toggle("active", isYtmusic);
+  els.lblYoutube.classList.toggle("active", !isYtmusic);
 }
 
 function bindEvents() {
   updateSearchSourceUI();
-  for (const btn of [els.srcYtmusic, els.srcYoutube]) {
-    btn.addEventListener("click", () => {
-      searchSource = btn.dataset.source;
-      localStorage.setItem("loogika_search_source", searchSource);
-      updateSearchSourceUI();
-    });
-  }
+  els.sourceToggle.addEventListener("change", () => {
+    searchSource = els.sourceToggle.checked ? "ytmusic" : "youtube";
+    localStorage.setItem("loogika_search_source", searchSource);
+    updateSearchSourceUI();
+  });
 
   els.searchInput.addEventListener("input", () => {
     const val = els.searchInput.value.trim();
