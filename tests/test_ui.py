@@ -62,7 +62,9 @@ class MusicUiTests(unittest.IsolatedAsyncioTestCase):
         on_skip = AsyncMock(return_value=True)
         view = NowPlayingView(on_skip=on_skip)
         skip_button = next(
-            child for child in view.children if isinstance(child, discord.ui.Button)
+            child
+            for child in view.children
+            if isinstance(child, discord.ui.Button) and child.label == "Skip"
         )
         embed = discord.Embed(title="Playing")
         interaction = SimpleNamespace(
@@ -77,6 +79,49 @@ class MusicUiTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(skip_button.disabled)
         self.assertTrue(view.is_finished())
         interaction.response.edit_message.assert_awaited_once()
+
+    async def test_now_playing_view_pause_resume_and_stop_buttons(self) -> None:
+        on_skip = AsyncMock(return_value=True)
+        on_pause_resume = AsyncMock(side_effect=[True, False])
+        on_stop = AsyncMock(return_value=True)
+        view = NowPlayingView(
+            on_skip=on_skip,
+            on_pause_resume=on_pause_resume,
+            on_stop=on_stop,
+        )
+        pause_button = next(
+            child
+            for child in view.children
+            if isinstance(child, discord.ui.Button) and child.label == "Pause"
+        )
+        stop_button = next(
+            child
+            for child in view.children
+            if isinstance(child, discord.ui.Button) and child.label == "Stop"
+        )
+        embed = discord.Embed(title="Playing")
+        interaction = SimpleNamespace(
+            user=SimpleNamespace(display_name="Alice"),
+            message=SimpleNamespace(embeds=[embed]),
+            response=SimpleNamespace(
+                edit_message=AsyncMock(),
+                defer=AsyncMock(),
+                send_message=AsyncMock(),
+            ),
+        )
+
+        await pause_button.callback(interaction)  # type: ignore[arg-type]
+        self.assertEqual(pause_button.label, "Resume")
+        self.assertEqual(embed.title, "Paused")
+
+        await pause_button.callback(interaction)  # type: ignore[arg-type]
+        self.assertEqual(pause_button.label, "Pause")
+        self.assertEqual(embed.title, "Playing")
+
+        await stop_button.callback(interaction)  # type: ignore[arg-type]
+        on_stop.assert_awaited_once_with(interaction)
+        self.assertTrue(stop_button.disabled)
+        self.assertTrue(view.is_finished())
 
 
 if __name__ == "__main__":

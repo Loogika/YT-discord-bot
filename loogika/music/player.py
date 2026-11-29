@@ -18,6 +18,10 @@ logger = logging.getLogger(__name__)
 
 PLAYBACK_STARTUP_TIMEOUT_SECONDS = 10
 PLAYBACK_ATTEMPTS = 2
+PLAYBACK_MIDSTREAM_RETRIES = 2
+FRAME_DURATION_SECONDS = 0.02
+PREMATURE_EOF_TOLERANCE_SECONDS = 5.0
+MIN_DURATION_FOR_EOF_RETRY_SECONDS = 10
 
 
 TrackStartedCallback = Callable[[Track, AudioEffect], Awaitable[None]]
@@ -28,8 +32,12 @@ TrackFailedCallback = Callable[[Track, Exception], Awaitable[None]]
 def build_ffmpeg_before_options(
     base_options: str,
     http_headers: tuple[tuple[str, str], ...],
+    *,
+    seek_seconds: float = 0.0,
 ) -> str:
     parts = [base_options] if base_options else []
+    if seek_seconds >= 1.0:
+        parts.append(f"-ss {int(seek_seconds)}")
     user_agent: str | None = None
     other_headers: list[str] = []
 
@@ -53,12 +61,18 @@ class StartupTrackingSource(discord.AudioSource):
     def __init__(self, source: discord.AudioSource) -> None:
         self.source = source
         self.first_frame = threading.Event()
+        self.frames_read = 0
         self._cleanup_lock = threading.Lock()
         self._cleaned_up = False
+
+    @property
+    def elapsed_seconds(self) -> float:
+        return self.frames_read * FRAME_DURATION_SECONDS
 
     def read(self) -> bytes:
         data = self.source.read()
         if data:
+            self.frames_read += 1
             self.first_frame.set()
         return data
 
@@ -75,6 +89,12 @@ class StartupTrackingSource(discord.AudioSource):
 
 class PlaybackStartupError(RuntimeError):
     pass
+
+
+class PlaybackInterruptedError(RuntimeError):
+    def __init__(self, elapsed_seconds: float) -> None:
+        super().__init__(f"FFmpeg playback ended prematurely at {elapsed_seconds:.1f}s.")
+        self.elapsed_seconds = elapsed_seconds
 
 
 class GuildPlayer:
@@ -300,26 +320,54 @@ class GuildPlayer:
             self._queue_ready.clear()
 
     async def _play(self, track: Track) -> None:
-        for attempt in range(1, PLAYBACK_ATTEMPTS + 1):
+        seek_seconds = 0.0
+        midstream_retries = 0
+        attempt = 1
+
+        while True:
             strategy = "opus" if attempt == 1 else "m4a"
             try:
-                await self._play_once(track, attempt, strategy)
+                await self._play_once(track, attempt, strategy, seek_seconds=seek_seconds)
                 return
             except PlaybackStartupError:
-                if self._cancel_current or attempt == PLAYBACK_ATTEMPTS:
+                if self._cancel_current or attempt >= PLAYBACK_ATTEMPTS:
                     raise
+                attempt += 1
                 logger.warning(
                     "Retrying track after playback startup failure",
                     extra={
                         "event": "playback.startup.retry",
                         "guild_id": self.guild_id,
                         "track_title": track.title,
-                        "attempt": attempt + 1,
+                        "attempt": attempt,
                         "stream_strategy": "m4a",
                     },
                 )
+            except PlaybackInterruptedError as exc:
+                if self._cancel_current or midstream_retries >= PLAYBACK_MIDSTREAM_RETRIES:
+                    raise
+                midstream_retries += 1
+                seek_seconds += exc.elapsed_seconds
+                logger.warning(
+                    "Recovering track after mid-stream interruption",
+                    extra={
+                        "event": "playback.midstream.retry",
+                        "guild_id": self.guild_id,
+                        "track_title": track.title,
+                        "retry": midstream_retries,
+                        "seek_seconds": round(seek_seconds, 1),
+                        "stream_strategy": strategy,
+                    },
+                )
 
-    async def _play_once(self, track: Track, attempt: int, strategy: str) -> None:
+    async def _play_once(
+        self,
+        track: Track,
+        attempt: int,
+        strategy: str,
+        *,
+        seek_seconds: float = 0.0,
+    ) -> None:
         started_at = time.perf_counter()
         effect = self.audio_effect
         stream = await self.extractor.resolve_stream(track, strategy)
@@ -333,6 +381,7 @@ class GuildPlayer:
         before_options = build_ffmpeg_before_options(
             FFMPEG_BEFORE_OPTIONS,
             stream.http_headers,
+            seek_seconds=seek_seconds,
         )
         source = StartupTrackingSource(
             discord.FFmpegPCMAudio(
@@ -342,12 +391,14 @@ class GuildPlayer:
             )
         )
         playback_finished = asyncio.Event()
+        playback_error: list[Exception] = []
         self._active_source = source
         self._playback_finished = playback_finished
         loop = asyncio.get_running_loop()
 
         def after_playback(error: Exception | None) -> None:
             if error:
+                playback_error.append(error)
                 logger.error(
                     "FFmpeg playback callback reported an error",
                     extra={
@@ -428,8 +479,19 @@ class GuildPlayer:
                     **self._stream_log_context(stream),
                 },
             )
-            await self._emit_track_started(track, effect)
+            if not self._track_started_emitted:
+                await self._emit_track_started(track, effect)
             await playback_finished.wait()
+
+            if not self._cancel_current:
+                total_elapsed = seek_seconds + source.elapsed_seconds
+                ended_prematurely = (
+                    track.duration is not None
+                    and track.duration >= MIN_DURATION_FOR_EOF_RETRY_SECONDS
+                    and total_elapsed < track.duration - PREMATURE_EOF_TOLERANCE_SECONDS
+                )
+                if playback_error or ended_prematurely:
+                    raise PlaybackInterruptedError(source.elapsed_seconds)
         finally:
             if self._active_source is source:
                 self._active_source = None

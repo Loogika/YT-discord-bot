@@ -184,7 +184,38 @@ class MusicCog(commands.Cog):
                 )
             return skipped
 
-        view = NowPlayingView(on_skip=handle_skip)
+        async def handle_pause_resume(interaction: discord.Interaction) -> bool | None:
+            player = self.bot.players.find(guild_id)
+            if player is None or player.current_track is None:
+                return None
+            if player.is_paused():
+                player.resume()
+            else:
+                player.pause()
+            return player.is_paused()
+
+        async def handle_stop(interaction: discord.Interaction) -> bool:
+            player = self.bot.players.find(guild_id)
+            if player is None:
+                return False
+            stopped = player.stop()
+            if stopped:
+                self._schedule_idle_disconnect(guild_id)
+                logger.info(
+                    "Playback stopped via button",
+                    extra={
+                        "event": "playback.stopped.button",
+                        "guild_id": guild_id,
+                        "user_id": interaction.user.id,
+                    },
+                )
+            return stopped
+
+        view = NowPlayingView(
+            on_skip=handle_skip,
+            on_pause_resume=handle_pause_resume,
+            on_stop=handle_stop,
+        )
         embed = build_now_playing_embed(track, effect.name)
         try:
             message = await channel.send(

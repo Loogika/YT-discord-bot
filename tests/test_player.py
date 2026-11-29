@@ -210,6 +210,7 @@ class GuildPlayerTests(unittest.IsolatedAsyncioTestCase):
         result = build_ffmpeg_before_options(
             "-reconnect 1",
             (("User-Agent", "Mozilla/5.0"), ("Accept", "*/*")),
+            seek_seconds=42.7,
         )
         tokens = shlex.split(result)
 
@@ -218,12 +219,69 @@ class GuildPlayerTests(unittest.IsolatedAsyncioTestCase):
             [
                 "-reconnect",
                 "1",
+                "-ss",
+                "42",
                 "-user_agent",
                 "Mozilla/5.0",
                 "-headers",
                 "Accept: */*\r\n",
             ],
         )
+
+    async def test_midstream_error_recovers_with_fresh_stream_and_seek(self) -> None:
+        extractor = FakeExtractor()
+        extractor.allow_resolve.set()
+        voice_client = FakeVoiceClient()
+        source1 = FakeSource(frame=b"pcm-data")
+        source2 = FakeSource(frame=b"pcm-data")
+        player = GuildPlayer(1, extractor)  # type: ignore[arg-type]
+        player.bind_voice_client(voice_client)  # type: ignore[arg-type]
+
+        started_count = 0
+
+        async def on_started(_track: Track, _effect: object) -> None:
+            nonlocal started_count
+            started_count += 1
+
+        player.set_callbacks(on_track_started=on_started)
+        after_callbacks: list[object] = []
+
+        def capture_play(source: object, **kwargs: object) -> None:
+            voice_client.play_calls += 1
+            voice_client.playing = True
+            after_callbacks.append(kwargs["after"])
+            voice_client.play_started.set()
+
+        voice_client.play = capture_play  # type: ignore[method-assign]
+
+        with patch(
+            "loogika.music.player.discord.FFmpegPCMAudio",
+            side_effect=(source1, source2),
+        ) as ffmpeg_mock:
+            await player.enqueue("track-1", "alice")
+            await voice_client.play_started.wait()
+            assert player._active_source is not None
+            for _ in range(100):  # 2.0s of audio
+                player._active_source.read()
+            await asyncio.sleep(0.15)
+            voice_client.play_started.clear()
+
+            # Simulate z4 mid-stream failure on attempt 1
+            after_callbacks[0](RuntimeError("403 Forbidden"))  # type: ignore[operator]
+            await voice_client.play_started.wait()
+            assert player._active_source is not None
+            player._active_source.read()
+            await asyncio.sleep(0.15)
+
+            # Normal completion on recovery attempt
+            after_callbacks[1](None)  # type: ignore[operator]
+            await asyncio.sleep(0.05)
+
+        self.assertEqual(voice_client.play_calls, 2)
+        self.assertEqual(started_count, 1)
+        second_before = ffmpeg_mock.call_args_list[1].kwargs["before_options"]
+        self.assertIn("-ss 2", second_before)
+        await player.close()
 
     async def test_close_skips_voice_disconnect_when_disabled(self) -> None:
         extractor = FakeExtractor()
