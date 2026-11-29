@@ -68,6 +68,7 @@ class WebServer:
 
         app.router.add_get("/api/me", self.handle_me)
         app.router.add_get("/api/state", self.handle_state)
+        app.router.add_get("/api/channel", self.handle_channel)
         app.router.add_post("/api/search", self.handle_search)
         app.router.add_post("/api/queue/add", self.handle_queue_add)
         app.router.add_delete("/api/queue/{queue_id}", self.handle_queue_remove)
@@ -282,6 +283,33 @@ class WebServer:
 
         return web.json_response({"results": [track.to_dict() for track in tracks]})
 
+    async def handle_channel(self, request: web.Request) -> web.Response:
+        user, _guild, _user_vc, _bot_vc = await self._require_member(request)
+        channel_url = request.query.get("url", "").strip()
+        if not channel_url:
+            return error_response(400, "missing_channel_url", "Channel URL is required.")
+
+        try:
+            channel_title, tracks = await self.bot.players.extractor.fetch_channel_tracks(
+                channel_url=channel_url,
+                requested_by=user.display_name,
+                requested_by_id=user.user_id,
+            )
+        except Exception as exc:
+            logger.warning(
+                "Web channel fetch failed",
+                extra={"event": "web.channel.failed", "user_id": user.user_id, "error": str(exc)},
+            )
+            return error_response(400, "channel_fetch_failed", f"Could not load channel: {exc}")
+
+        return web.json_response(
+            {
+                "channel_title": channel_title,
+                "channel_url": channel_url,
+                "results": [track.to_dict() for track in tracks],
+            }
+        )
+
     async def handle_queue_add(self, request: web.Request) -> web.Response:
         user, guild, user_vc = await self._require_voice_control(
             request,
@@ -321,6 +349,11 @@ class WebServer:
                     thumbnail_url=(
                         str(raw_track["thumbnail_url"])
                         if raw_track.get("thumbnail_url") is not None
+                        else None
+                    ),
+                    channel_url=(
+                        str(raw_track["channel_url"])
+                        if raw_track.get("channel_url") is not None
                         else None
                     ),
                 )

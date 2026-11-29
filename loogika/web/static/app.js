@@ -25,7 +25,8 @@ const els = {
   nowPlayingBody: document.getElementById("now-playing-body"),
   npThumb: document.getElementById("np-thumb"),
   npTitle: document.getElementById("np-title"),
-  npUploader: document.getElementById("np-uploader"),
+  npUploaderBtn: document.getElementById("np-uploader-btn"),
+  npUploaderText: document.getElementById("np-uploader-text"),
   npRequester: document.getElementById("np-requester"),
   npProgressFill: document.getElementById("np-progress-fill"),
   npElapsed: document.getElementById("np-elapsed"),
@@ -44,8 +45,16 @@ const els = {
   queueEmpty: document.getElementById("queue-empty"),
   queueList: document.getElementById("queue-list"),
   btnClearQueue: document.getElementById("btn-clear-queue"),
+  channelCard: document.getElementById("channel-card"),
+  channelTitle: document.getElementById("channel-title"),
+  channelLoading: document.getElementById("channel-loading"),
+  channelResults: document.getElementById("channel-results"),
+  btnChannelAddAll: document.getElementById("btn-channel-add-all"),
+  btnChannelClose: document.getElementById("btn-channel-close"),
   toastContainer: document.getElementById("toast-container"),
 };
+
+let currentChannelTracks = [];
 
 function showToast(message, isError = false) {
   const toast = document.createElement("div");
@@ -171,7 +180,16 @@ function renderPlayer() {
     } else {
       els.npTitle.removeAttribute("href");
     }
-    els.npUploader.textContent = track.uploader ? `Автор: ${track.uploader}` : "";
+    if (track.uploader && track.channel_url && isSafeHttpUrl(track.channel_url)) {
+      els.npUploaderBtn.textContent = `Автор: ${track.uploader}`;
+      els.npUploaderBtn.classList.remove("hidden");
+      els.npUploaderBtn.onclick = () => openChannelPage(track.channel_url, track.uploader);
+      els.npUploaderText.textContent = "";
+    } else {
+      els.npUploaderBtn.classList.add("hidden");
+      els.npUploaderBtn.onclick = null;
+      els.npUploaderText.textContent = track.uploader ? `Автор: ${track.uploader}` : "";
+    }
     els.npRequester.textContent = `Включил: ${track.requested_by}`;
     if (isSafeHttpUrl(track.thumbnail_url)) {
       els.npThumb.src = track.thumbnail_url;
@@ -252,7 +270,16 @@ function renderQueue() {
 
     const sub = document.createElement("div");
     sub.className = "track-sub";
-    sub.textContent = `${formatDuration(track.duration)} · Включил: ${track.requested_by}`;
+    if (track.uploader && track.channel_url && isSafeHttpUrl(track.channel_url)) {
+      const authorBtn = document.createElement("button");
+      authorBtn.type = "button";
+      authorBtn.className = "link-btn";
+      authorBtn.textContent = track.uploader;
+      authorBtn.addEventListener("click", () => openChannelPage(track.channel_url, track.uploader));
+      sub.append(authorBtn, ` · ${formatDuration(track.duration)} · Включил: ${track.requested_by}`);
+    } else {
+      sub.textContent = `${formatDuration(track.duration)} · Включил: ${track.requested_by}`;
+    }
     info.appendChild(sub);
     li.appendChild(info);
 
@@ -314,8 +341,17 @@ function renderSearchResults(tracks) {
 
     const sub = document.createElement("div");
     sub.className = "track-sub";
-    const parts = [track.uploader, formatDuration(track.duration)].filter(Boolean);
-    sub.textContent = parts.join(" · ");
+    if (track.uploader && track.channel_url && isSafeHttpUrl(track.channel_url)) {
+      const authorBtn = document.createElement("button");
+      authorBtn.type = "button";
+      authorBtn.className = "link-btn";
+      authorBtn.textContent = track.uploader;
+      authorBtn.addEventListener("click", () => openChannelPage(track.channel_url, track.uploader));
+      sub.append(authorBtn, ` · ${formatDuration(track.duration)}`);
+    } else {
+      const parts = [track.uploader, formatDuration(track.duration)].filter(Boolean);
+      sub.textContent = parts.join(" · ");
+    }
     info.appendChild(sub);
     li.appendChild(info);
 
@@ -340,6 +376,77 @@ function renderSearchResults(tracks) {
     });
     li.appendChild(addBtn);
     els.searchResults.appendChild(li);
+  }
+}
+
+async function openChannelPage(channelUrl, label = "Автор") {
+  els.channelCard.classList.remove("hidden");
+  els.channelTitle.textContent = label;
+  els.channelLoading.classList.remove("hidden");
+  els.channelResults.replaceChildren();
+  els.btnChannelAddAll.disabled = true;
+  currentChannelTracks = [];
+  els.channelCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
+
+  try {
+    const data = await apiRequest(`/api/channel?url=${encodeURIComponent(channelUrl)}`);
+    els.channelTitle.textContent = data.channel_title || label;
+    currentChannelTracks = data.results || [];
+    els.btnChannelAddAll.disabled = currentChannelTracks.length === 0;
+    for (const track of currentChannelTracks) {
+      const li = document.createElement("li");
+      li.className = "track-item";
+
+      if (isSafeHttpUrl(track.thumbnail_url)) {
+        const img = document.createElement("img");
+        img.className = "track-thumb";
+        img.src = track.thumbnail_url;
+        img.alt = "";
+        li.appendChild(img);
+      }
+
+      const info = document.createElement("div");
+      info.className = "track-info";
+      const title = document.createElement("a");
+      title.className = "track-title";
+      title.textContent = track.title;
+      if (isSafeHttpUrl(track.webpage_url)) {
+        title.href = track.webpage_url;
+        title.target = "_blank";
+        title.rel = "noopener noreferrer";
+      }
+      const sub = document.createElement("div");
+      sub.className = "track-sub";
+      sub.textContent = formatDuration(track.duration);
+      info.append(title, sub);
+      li.appendChild(info);
+
+      const addBtn = document.createElement("button");
+      addBtn.type = "button";
+      addBtn.className = "btn btn-primary btn-sm";
+      addBtn.textContent = "В очередь";
+      addBtn.addEventListener("click", async () => {
+        addBtn.disabled = true;
+        try {
+          await apiRequest("/api/queue/add", {
+            method: "POST",
+            body: JSON.stringify({ track }),
+          });
+          showToast(`Добавлено: ${track.title}`);
+          await refreshMe();
+        } catch (err) {
+          showToast(err.message, true);
+        } finally {
+          addBtn.disabled = false;
+        }
+      });
+      li.appendChild(addBtn);
+      els.channelResults.appendChild(li);
+    }
+  } catch (err) {
+    showToast(err.message, true);
+  } finally {
+    els.channelLoading.classList.add("hidden");
   }
 }
 
@@ -521,6 +628,32 @@ function bindEvents() {
       renderPlayer();
     } catch (err) {
       showToast(err.message, true);
+    }
+  });
+
+  els.btnChannelClose.addEventListener("click", () => {
+    els.channelCard.classList.add("hidden");
+    currentChannelTracks = [];
+  });
+
+  els.btnChannelAddAll.addEventListener("click", async () => {
+    if (!currentChannelTracks.length) return;
+    els.btnChannelAddAll.disabled = true;
+    let added = 0;
+    try {
+      for (const track of currentChannelTracks) {
+        await apiRequest("/api/queue/add", {
+          method: "POST",
+          body: JSON.stringify({ track }),
+        });
+        added += 1;
+      }
+      showToast(`Добавлено треков: ${added}`);
+      await refreshMe();
+    } catch (err) {
+      showToast(err.message, true);
+    } finally {
+      els.btnChannelAddAll.disabled = false;
     }
   });
 

@@ -46,6 +46,30 @@ class FakeWebExtractor:
             duration=180,
         )
 
+    async def fetch_channel_tracks(
+        self,
+        channel_url: str,
+        requested_by: str,
+        limit: int = 25,
+        *,
+        requested_by_id: int | None = None,
+    ) -> tuple[str, tuple[Track, ...]]:
+        return (
+            "Test Artist",
+            (
+                Track(
+                    title="Artist Song 1",
+                    webpage_url="https://www.youtube.com/watch?v=art1",
+                    requested_by=requested_by,
+                    requested_by_id=requested_by_id,
+                    duration=210,
+                    uploader="Test Artist",
+                    thumbnail_url="https://i.ytimg.com/vi/art1/hqdefault.jpg",
+                    channel_url=channel_url,
+                ),
+            ),
+        )
+
 
 class WebServerTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
@@ -225,6 +249,21 @@ class WebServerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(update["type"], "state_update")
             self.assertEqual(update["state"]["effect"], "phone")
         self.assertEqual(player.audio_effect.name, "phone")
+
+    async def test_channel_endpoint_returns_artist_tracks(self) -> None:
+        cookies = self._auth_cookies()
+        resp_missing = await self.client.get("/api/channel", cookies=cookies)
+        self.assertEqual(resp_missing.status, 400)
+
+        resp = await self.client.get(
+            "/api/channel?url=https://www.youtube.com/@artist",
+            cookies=cookies,
+        )
+        self.assertEqual(resp.status, 200)
+        data = await resp.json()
+        self.assertEqual(data["channel_title"], "Test Artist")
+        self.assertEqual(len(data["results"]), 1)
+        self.assertEqual(data["results"][0]["thumbnail_url"], "https://i.ytimg.com/vi/art1/hqdefault.jpg")
 
 
 if __name__ == "__main__":

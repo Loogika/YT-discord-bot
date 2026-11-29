@@ -47,6 +47,77 @@ class YtdlpLogger:
 
 
 class TrackExtractor:
+    CHANNEL_CACHE_TTL_SECONDS = 300
+
+    def __init__(self) -> None:
+        self._channel_cache: dict[str, tuple[float, str, tuple[Track, ...]]] = {}
+
+    @staticmethod
+    def _normalize_channel_url(channel_url: str) -> str:
+        cleaned = channel_url.strip().rstrip("/")
+        parsed = urlparse(cleaned)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise ValueError("Invalid channel URL.")
+        path = parsed.path.rstrip("/")
+        if any(path.endswith(suffix) for suffix in ("/videos", "/streams", "/releases", "/playlists")):
+            return cleaned
+        return f"{cleaned}/videos"
+
+    async def fetch_channel_tracks(
+        self,
+        channel_url: str,
+        requested_by: str,
+        limit: int = 25,
+        *,
+        requested_by_id: int | None = None,
+    ) -> tuple[str, tuple[Track, ...]]:
+        target_url = self._normalize_channel_url(channel_url)
+        now = time.monotonic()
+        cached = self._channel_cache.get(target_url)
+        if cached is not None and cached[0] > now:
+            _, cached_title, cached_tracks = cached
+            rebound = tuple(
+                Track(
+                    title=t.title,
+                    webpage_url=t.webpage_url,
+                    requested_by=requested_by,
+                    requested_by_id=requested_by_id,
+                    duration=t.duration,
+                    uploader=t.uploader,
+                    thumbnail_url=t.thumbnail_url,
+                    channel_url=t.channel_url,
+                )
+                for t in cached_tracks
+            )
+            return cached_title, rebound
+
+        options = {**YTDL_SEARCH_OPTIONS, "playlistend": limit}
+        data = await asyncio.to_thread(self._extract_collection, target_url, options)
+        channel_title = str(
+            data.get("channel") or data.get("uploader") or data.get("title") or "Channel"
+        )
+        fallback_channel = data.get("channel_url") or data.get("uploader_url") or channel_url
+        tracks = tuple(
+            self._track_from_data(
+                entry,
+                requested_by,
+                requested_by_id=requested_by_id,
+                fallback_channel_url=fallback_channel,
+                fallback_uploader=channel_title,
+            )
+            for entry in data.get("entries", ())
+            if entry and self._is_video_candidate(entry)
+        )
+        if not tracks:
+            raise RuntimeError("No playable tracks found on this channel.")
+
+        self._channel_cache[target_url] = (
+            now + self.CHANNEL_CACHE_TTL_SECONDS,
+            channel_title,
+            tracks,
+        )
+        return channel_title, tracks
+
     async def search_tracks(
         self,
         query: str,
@@ -247,12 +318,32 @@ class TrackExtractor:
         )
 
     @staticmethod
+    def _extract_thumbnail_url(data: dict[str, Any], webpage_url: str) -> str | None:
+        direct = data.get("thumbnail")
+        if isinstance(direct, str) and direct:
+            return direct
+        thumbnails = data.get("thumbnails")
+        if isinstance(thumbnails, list):
+            for item in reversed(thumbnails):
+                if isinstance(item, dict):
+                    url = item.get("url")
+                    if isinstance(url, str) and url:
+                        return url
+        video_id = data.get("id")
+        if isinstance(video_id, str) and video_id and ("youtube.com" in webpage_url or "youtu.be" in webpage_url):
+            return f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg"
+        return None
+
+    @classmethod
     def _track_from_data(
+        cls,
         data: dict[str, Any],
         requested_by: str,
         *,
         requested_by_id: int | None = None,
         fallback_url: str | None = None,
+        fallback_channel_url: str | None = None,
+        fallback_uploader: str | None = None,
     ) -> Track:
         webpage_url = data.get("webpage_url") or data.get("url") or fallback_url
         if not webpage_url:
@@ -263,6 +354,7 @@ class TrackExtractor:
             requested_by=requested_by,
             requested_by_id=requested_by_id,
             duration=int(data["duration"]) if data.get("duration") is not None else None,
-            uploader=data.get("uploader") or data.get("channel"),
-            thumbnail_url=data.get("thumbnail"),
+            uploader=data.get("uploader") or data.get("channel") or fallback_uploader,
+            thumbnail_url=cls._extract_thumbnail_url(data, webpage_url),
+            channel_url=data.get("channel_url") or data.get("uploader_url") or fallback_channel_url,
         )

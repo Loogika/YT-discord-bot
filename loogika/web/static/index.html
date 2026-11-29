@@ -49,7 +49,10 @@
           <img id="np-thumb" class="np-thumb hidden" alt="" />
           <div class="np-meta">
             <a id="np-title" class="np-title" target="_blank" rel="noopener noreferrer"></a>
-            <div id="np-uploader" class="muted"></div>
+            <div class="muted">
+              <button id="np-uploader-btn" class="link-btn hidden" type="button"></button>
+              <span id="np-uploader-text"></span>
+            </div>
             <div id="np-requester" class="muted"></div>
 
             <div class="progress-wrap">
@@ -104,6 +107,18 @@
         </div>
         <div id="queue-empty" class="empty-state">Очередь пуста.</div>
         <ul id="queue-list" class="track-list"></ul>
+      </section>
+
+      <section id="channel-card" class="card channel-card hidden">
+        <div class="card-header">
+          <h2 id="channel-title">Автор</h2>
+          <div class="controls-buttons">
+            <button id="btn-channel-add-all" class="btn btn-primary btn-sm" type="button">Добавить все</button>
+            <button id="btn-channel-close" class="btn btn-secondary btn-sm" type="button">Закрыть</button>
+          </div>
+        </div>
+        <div id="channel-loading" class="muted hidden">Загружаем треки автора...</div>
+        <ul id="channel-results" class="track-list"></ul>
       </section>
     </div>
   </div>

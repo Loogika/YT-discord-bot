@@ -78,6 +78,61 @@ class TrackSearchTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(extract.call_args.args[1], YTDL_STREAM_M4A_OPTIONS)
         self.assertIsNot(YTDL_STREAM_M4A_OPTIONS, YTDL_STREAM_OPUS_OPTIONS)
 
+    async def test_thumbnail_fallback_and_channel_url_extraction(self) -> None:
+        extractor = TrackExtractor()
+        result = {
+            "entries": [
+                {
+                    "_type": "url",
+                    "id": "dQw4w9WgXcQ",
+                    "title": "With Thumbnails List",
+                    "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                    "channel_url": "https://www.youtube.com/@artist",
+                    "thumbnails": [{"url": "https://img.example/small.jpg"}, {"url": "https://img.example/large.jpg"}],
+                },
+                {
+                    "_type": "url",
+                    "id": "abc123xyz",
+                    "title": "With YT ID Fallback",
+                    "url": "https://www.youtube.com/watch?v=abc123xyz",
+                },
+            ]
+        }
+
+        with patch.object(TrackExtractor, "_extract_collection", return_value=result):
+            tracks = await extractor.search_tracks("query", "user")
+
+        self.assertEqual(tracks[0].thumbnail_url, "https://img.example/large.jpg")
+        self.assertEqual(tracks[0].channel_url, "https://www.youtube.com/@artist")
+        self.assertEqual(tracks[1].thumbnail_url, "https://i.ytimg.com/vi/abc123xyz/hqdefault.jpg")
+
+    async def test_fetch_channel_tracks_normalizes_and_caches(self) -> None:
+        extractor = TrackExtractor()
+        result = {
+            "channel": "Artist Name",
+            "channel_url": "https://www.youtube.com/@artist",
+            "entries": [
+                {
+                    "_type": "url",
+                    "id": "vid1",
+                    "title": "Song 1",
+                    "url": "https://www.youtube.com/watch?v=vid1",
+                    "duration": 200,
+                }
+            ],
+        }
+
+        with patch.object(TrackExtractor, "_extract_collection", return_value=result) as extract:
+            title1, tracks1 = await extractor.fetch_channel_tracks("https://www.youtube.com/@artist", "alice")
+            title2, tracks2 = await extractor.fetch_channel_tracks("https://www.youtube.com/@artist", "bob")
+
+        self.assertEqual(extract.call_count, 1)
+        self.assertEqual(extract.call_args.args[0], "https://www.youtube.com/@artist/videos")
+        self.assertEqual(title1, "Artist Name")
+        self.assertEqual(title2, "Artist Name")
+        self.assertEqual(tracks1[0].requested_by, "alice")
+        self.assertEqual(tracks2[0].requested_by, "bob")
+
 
 if __name__ == "__main__":
     unittest.main()

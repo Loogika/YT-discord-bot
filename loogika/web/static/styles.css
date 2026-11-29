@@ -127,9 +127,25 @@ body {
   .content-grid {
     grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
   }
-  .now-playing-card {
+  .now-playing-card,
+  .channel-card {
     grid-column: 1 / -1;
   }
+}
+
+.link-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  color: #8ea1e1;
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.link-btn:hover {
+  color: var(--text);
 }
 
 .card {
