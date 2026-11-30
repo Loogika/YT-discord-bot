@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>LoogikaBot — Music Control</title>
-  <link rel="stylesheet" href="/static/styles.css?v=2" />
+  <link rel="stylesheet" href="/static/styles.css?v=3" />
 </head>
 <body>
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
@@ -84,21 +84,18 @@
       <section class="card search-card">
         <div class="card-header">
           <h2>Поиск и добавление</h2>
-          <label class="source-switch" for="source-toggle">
-            <span id="lbl-youtube" class="switch-label">YouTube</span>
-            <input id="source-toggle" class="switch-input" type="checkbox" checked />
-            <span class="switch-track" aria-hidden="true">
-              <span class="switch-thumb"></span>
-            </span>
-            <span id="lbl-ytmusic" class="switch-label active">YouTube Music</span>
-          </label>
+          <div class="segmented" role="group" aria-label="Источник поиска">
+            <button id="src-ytmusic" class="segmented-btn active" type="button" data-source="ytmusic">YouTube Music</button>
+            <button id="src-youtube" class="segmented-btn" type="button" data-source="youtube">YouTube</button>
+            <button id="src-soundcloud" class="segmented-btn" type="button" data-source="soundcloud">SoundCloud</button>
+          </div>
         </div>
         <form id="search-form" class="search-form">
           <input
             id="search-input"
             class="input"
             type="text"
-            placeholder="Название трека или ссылка на YouTube..."
+            placeholder="Название трека или ссылка (YouTube / SoundCloud)..."
             autocomplete="off"
             required
           />
@@ -152,6 +149,6 @@
     </div>
   </div>
 
-  <script type="module" src="/static/app.js?v=2"></script>
+  <script type="module" src="/static/app.js?v=3"></script>
 </body>
 </html>

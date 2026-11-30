@@ -10,6 +10,7 @@ import discord
 from aiohttp import WSMsgType, web
 
 from loogika.music.effects import AUDIO_EFFECTS, get_audio_effect
+from loogika.music.extractor import is_soundcloud_url
 from loogika.music.models import Track
 from loogika.music.ytmusic import YTMusicService
 from loogika.web.auth import (
@@ -279,8 +280,12 @@ class WebServer:
             return error_response(400, "missing_query", "Search query is required.")
 
         source = str(body.get("source") or "youtube").strip().lower()
-        if source not in {"youtube", "ytmusic"}:
-            return error_response(400, "invalid_source", "Search source must be 'youtube' or 'ytmusic'.")
+        if source not in {"youtube", "ytmusic", "soundcloud"}:
+            return error_response(
+                400,
+                "invalid_source",
+                "Search source must be 'youtube', 'ytmusic', or 'soundcloud'.",
+            )
 
         try:
             if source == "ytmusic":
@@ -290,6 +295,19 @@ class WebServer:
                         "source": "ytmusic",
                         "results": data["tracks"],
                         "artists": data["artists"],
+                    }
+                )
+            if source == "soundcloud":
+                tracks = await self.bot.players.extractor.search_soundcloud(
+                    query=query,
+                    requested_by=user.display_name,
+                    requested_by_id=user.user_id,
+                )
+                return web.json_response(
+                    {
+                        "source": "soundcloud",
+                        "results": [track.to_dict() for track in tracks],
+                        "artists": [],
                     }
                 )
             tracks = await self.bot.players.extractor.search_tracks(
@@ -349,6 +367,30 @@ class WebServer:
         uploader = q.get("uploader", "").strip() or None
         title = q.get("title", "").strip() or None
         channel_url = q.get("channel_url", "").strip() or None
+        source_hint = q.get("source", "").strip().lower()
+
+        if channel_url and (is_soundcloud_url(channel_url) or source_hint == "soundcloud"):
+            try:
+                artist_name, tracks = await self.bot.players.extractor.fetch_soundcloud_artist(
+                    channel_url=channel_url,
+                    requested_by=user.display_name,
+                    requested_by_id=user.user_id,
+                )
+                return web.json_response(
+                    {
+                        "source": "soundcloud",
+                        "artist": {"name": artist or uploader or artist_name},
+                        "top_songs": [track.to_dict() for track in tracks],
+                        "albums": [],
+                        "singles": [],
+                    }
+                )
+            except Exception as exc:
+                logger.warning(
+                    "SoundCloud artist lookup failed",
+                    extra={"event": "web.artist.soundcloud_failed", "user_id": user.user_id, "error": str(exc)},
+                )
+                return error_response(400, "artist_fetch_failed", f"Could not load SoundCloud artist: {exc}")
 
         try:
             browse_id = await self.ytmusic.resolve_artist(
@@ -454,6 +496,7 @@ class WebServer:
                 if raw_track.get("artist_id") is not None
                 else None
             ),
+            is_preview=bool(raw_track.get("is_preview", False)),
         )
 
     async def handle_queue_add(self, request: web.Request) -> web.Response:

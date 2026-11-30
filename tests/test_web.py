@@ -70,6 +70,53 @@ class FakeWebExtractor:
             ),
         )
 
+    async def search_soundcloud(
+        self,
+        query: str,
+        requested_by: str = "",
+        limit: int = 10,
+        *,
+        requested_by_id: int | None = None,
+    ) -> list[Track]:
+        return [
+            Track(
+                title=f"SC {query}",
+                webpage_url="https://soundcloud.com/sc-artist/song",
+                requested_by=requested_by,
+                requested_by_id=requested_by_id,
+                duration=195,
+                uploader="SC Artist",
+                artist="SC Artist",
+                channel_url="https://soundcloud.com/sc-artist",
+                thumbnail_url="https://i1.sndcdn.com/art.jpg",
+                is_preview=True,
+            )
+        ]
+
+    async def fetch_soundcloud_artist(
+        self,
+        channel_url: str,
+        requested_by: str = "",
+        limit: int = 25,
+        *,
+        requested_by_id: int | None = None,
+    ) -> tuple[str, list[Track]]:
+        return (
+            "SC Artist",
+            [
+                Track(
+                    title="SC Artist Track",
+                    webpage_url="https://soundcloud.com/sc-artist/track-1",
+                    requested_by=requested_by,
+                    requested_by_id=requested_by_id,
+                    duration=160,
+                    uploader="SC Artist",
+                    artist="SC Artist",
+                    channel_url=channel_url,
+                )
+            ],
+        )
+
 
 class WebServerTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
@@ -399,6 +446,33 @@ class WebServerTests(unittest.IsolatedAsyncioTestCase):
             headers=headers,
         )
         self.assertEqual(resp_no_voice.status, 403)
+
+    async def test_soundcloud_search_and_artist_endpoint(self) -> None:
+        cookies = self._auth_cookies()
+        headers = {"Origin": self.public_url}
+
+        resp_sc = await self.client.post(
+            "/api/search",
+            json={"query": "lofi", "source": "soundcloud"},
+            cookies=cookies,
+            headers=headers,
+        )
+        self.assertEqual(resp_sc.status, 200)
+        sc_data = await resp_sc.json()
+        self.assertEqual(sc_data["source"], "soundcloud")
+        self.assertEqual(sc_data["artists"], [])
+        self.assertEqual(sc_data["results"][0]["title"], "SC lofi")
+        self.assertTrue(sc_data["results"][0]["is_preview"])
+
+        resp_artist = await self.client.get(
+            "/api/artist?channel_url=https://soundcloud.com/sc-artist",
+            cookies=cookies,
+        )
+        self.assertEqual(resp_artist.status, 200)
+        artist_data = await resp_artist.json()
+        self.assertEqual(artist_data["source"], "soundcloud")
+        self.assertEqual(artist_data["artist"]["name"], "SC Artist")
+        self.assertEqual(len(artist_data["top_songs"]), 1)
 
 
 if __name__ == "__main__":

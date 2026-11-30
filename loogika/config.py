@@ -32,6 +32,19 @@ YTDL_STREAM_M4A_OPTIONS = {
     "skip_download": True,
 }
 
+YTDL_SOUNDCLOUD_SEARCH_OPTIONS = {
+    **YTDL_BASE_OPTIONS,
+    "extract_flat": "in_playlist",
+    "skip_download": True,
+    "no_warnings": True,
+}
+
+YTDL_SOUNDCLOUD_STREAM_OPTIONS = {
+    **YTDL_BASE_OPTIONS,
+    "format": "bestaudio[protocol^=http]/bestaudio/best",
+    "skip_download": True,
+}
+
 YTDL_STREAM_OPTIONS = YTDL_STREAM_OPUS_OPTIONS
 
 FFMPEG_BEFORE_OPTIONS = "-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5"

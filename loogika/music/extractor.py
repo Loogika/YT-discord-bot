@@ -8,6 +8,8 @@ import yt_dlp
 
 from loogika.config import (
     YTDL_SEARCH_OPTIONS,
+    YTDL_SOUNDCLOUD_SEARCH_OPTIONS,
+    YTDL_SOUNDCLOUD_STREAM_OPTIONS,
     YTDL_STREAM_M4A_OPTIONS,
     YTDL_STREAM_OPTIONS,
     YTDL_STREAM_OPUS_OPTIONS,
@@ -16,6 +18,39 @@ from loogika.music.models import Stream, Track
 
 
 logger = logging.getLogger(__name__)
+
+SOUNDCLOUD_DOMAINS = frozenset(
+    {"soundcloud.com", "m.soundcloud.com", "on.soundcloud.com", "snd.sc"}
+)
+
+
+def is_soundcloud_url(url: str | None) -> bool:
+    if not url:
+        return False
+    host = (urlparse(url.strip()).hostname or "").lower()
+    if not host:
+        return False
+    return host in SOUNDCLOUD_DOMAINS or host.endswith(".soundcloud.com")
+
+
+def _is_soundcloud_preview(data: dict[str, Any]) -> bool:
+    formats = data.get("formats")
+    if isinstance(formats, list) and formats:
+        has_preview = False
+        for fmt in formats:
+            if not isinstance(fmt, dict):
+                continue
+            fmt_id = str(fmt.get("format_id") or "").lower()
+            fmt_url = str(fmt.get("url") or "").lower()
+            if "preview" in fmt_id or "/preview/" in fmt_url:
+                has_preview = True
+            else:
+                return False
+        if has_preview:
+            return True
+    fmt_id = str(data.get("format_id") or "").lower()
+    stream_url = str(data.get("url") or "").lower()
+    return "preview" in fmt_id or "/preview/" in stream_url
 
 
 def classify_extraction_error(error: Exception) -> str:
@@ -90,6 +125,7 @@ class TrackExtractor:
                     channel_id=t.channel_id,
                     artist=t.artist,
                     artist_id=t.artist_id,
+                    is_preview=t.is_preview,
                 )
                 for t in cached_tracks
             )
@@ -121,6 +157,138 @@ class TrackExtractor:
             tracks,
         )
         return channel_title, tracks
+
+    @staticmethod
+    def _normalize_soundcloud_artist_url(channel_url: str) -> str:
+        parsed = urlparse(channel_url.strip())
+        if parsed.scheme not in {"http", "https"} or not is_soundcloud_url(channel_url):
+            raise ValueError("Invalid SoundCloud artist URL.")
+        path = parsed.path.rstrip("/")
+        if not any(path.endswith(suffix) for suffix in ("/tracks", "/popular-tracks")):
+            path = f"{path}/tracks"
+        return f"{parsed.scheme}://{parsed.netloc}{path}"
+
+    async def search_soundcloud(
+        self,
+        query: str,
+        requested_by: str = "",
+        limit: int = 10,
+        *,
+        requested_by_id: int | None = None,
+    ) -> list[Track]:
+        started_at = time.perf_counter()
+        logger.info(
+            "SoundCloud search started",
+            extra={
+                "event": "track.soundcloud.search.started",
+                "query_length": len(query),
+                "candidate_limit": limit,
+            },
+        )
+        try:
+            data = await asyncio.to_thread(
+                self._extract_collection,
+                f"scsearch{limit}:{query}",
+                YTDL_SOUNDCLOUD_SEARCH_OPTIONS,
+            )
+        except Exception as exc:
+            logger.exception(
+                "SoundCloud search failed",
+                extra={
+                    "event": "track.soundcloud.search.failed",
+                    "duration_ms": round((time.perf_counter() - started_at) * 1000),
+                    "error_code": classify_extraction_error(exc),
+                },
+            )
+            raise
+
+        tracks: list[Track] = []
+        for entry in data.get("entries", ()):
+            if not entry or not self._is_video_candidate(entry):
+                continue
+            track = self._track_from_data(
+                entry,
+                requested_by,
+                requested_by_id=requested_by_id,
+                is_soundcloud=True,
+            )
+            tracks.append(track)
+
+        if not tracks:
+            raise RuntimeError("No playable SoundCloud results found.")
+
+        logger.info(
+            "SoundCloud search completed",
+            extra={
+                "event": "track.soundcloud.search.completed",
+                "duration_ms": round((time.perf_counter() - started_at) * 1000),
+                "candidate_count": len(tracks),
+            },
+        )
+        return tracks
+
+    async def fetch_soundcloud_artist(
+        self,
+        channel_url: str,
+        requested_by: str = "",
+        limit: int = 25,
+        *,
+        requested_by_id: int | None = None,
+    ) -> tuple[str, list[Track]]:
+        target_url = self._normalize_soundcloud_artist_url(channel_url)
+        now = time.monotonic()
+        cached = self._channel_cache.get(target_url)
+        if cached is not None and cached[0] > now:
+            _, cached_title, cached_tracks = cached
+            rebound = [
+                Track(
+                    title=t.title,
+                    webpage_url=t.webpage_url,
+                    requested_by=requested_by,
+                    requested_by_id=requested_by_id,
+                    duration=t.duration,
+                    uploader=t.uploader,
+                    thumbnail_url=t.thumbnail_url,
+                    channel_url=t.channel_url,
+                    video_id=t.video_id,
+                    channel_id=t.channel_id,
+                    artist=t.artist,
+                    artist_id=t.artist_id,
+                    is_preview=t.is_preview,
+                )
+                for t in cached_tracks
+            ]
+            return cached_title, rebound
+
+        options = {**YTDL_SOUNDCLOUD_SEARCH_OPTIONS, "playlistend": limit}
+        data = await asyncio.to_thread(self._extract_collection, target_url, options)
+        artist_name = str(
+            data.get("uploader") or data.get("channel") or data.get("title") or "SoundCloud Artist"
+        )
+        fallback_channel = data.get("uploader_url") or data.get("channel_url") or channel_url
+        tracks: list[Track] = []
+        for entry in data.get("entries", ()):
+            if not entry or not self._is_video_candidate(entry):
+                continue
+            tracks.append(
+                self._track_from_data(
+                    entry,
+                    requested_by,
+                    requested_by_id=requested_by_id,
+                    fallback_channel_url=fallback_channel,
+                    fallback_uploader=artist_name,
+                    is_soundcloud=True,
+                )
+            )
+        if not tracks:
+            raise RuntimeError("No playable tracks found for this SoundCloud artist.")
+
+        self._channel_cache[target_url] = (
+            now + self.CHANNEL_CACHE_TTL_SECONDS,
+            artist_name,
+            tuple(tracks),
+        )
+        return artist_name, tracks
 
     async def search_tracks(
         self,
@@ -190,8 +358,9 @@ class TrackExtractor:
                 "query_length": len(query),
             },
         )
+        options = YTDL_SOUNDCLOUD_STREAM_OPTIONS if is_soundcloud_url(query) else YTDL_STREAM_OPTIONS
         try:
-            data = await asyncio.to_thread(self._extract_one, query, YTDL_STREAM_OPTIONS)
+            data = await asyncio.to_thread(self._extract_one, query, options)
         except Exception as exc:
             logger.exception(
                 "Track search failed",
@@ -207,6 +376,7 @@ class TrackExtractor:
             requested_by,
             requested_by_id=requested_by_id,
             fallback_url=query,
+            is_soundcloud=is_soundcloud_url(query),
         )
         logger.info(
             "Track search completed",
@@ -223,12 +393,16 @@ class TrackExtractor:
 
     async def resolve_stream(self, track: Track, strategy: str = "opus") -> Stream:
         started_at = time.perf_counter()
-        stream_options = {
-            "opus": YTDL_STREAM_OPUS_OPTIONS,
-            "m4a": YTDL_STREAM_M4A_OPTIONS,
-        }.get(strategy)
-        if stream_options is None:
-            raise ValueError(f"Unknown stream strategy: {strategy}")
+        if is_soundcloud_url(track.webpage_url):
+            strategy = "soundcloud"
+            stream_options = YTDL_SOUNDCLOUD_STREAM_OPTIONS
+        else:
+            stream_options = {
+                "opus": YTDL_STREAM_OPUS_OPTIONS,
+                "m4a": YTDL_STREAM_M4A_OPTIONS,
+            }.get(strategy)
+            if stream_options is None:
+                raise ValueError(f"Unknown stream strategy: {strategy}")
         logger.info(
             "Stream resolution started",
             extra={
@@ -348,20 +522,24 @@ class TrackExtractor:
         fallback_url: str | None = None,
         fallback_channel_url: str | None = None,
         fallback_uploader: str | None = None,
+        is_soundcloud: bool = False,
     ) -> Track:
         webpage_url = data.get("webpage_url") or data.get("url") or fallback_url
         if not webpage_url:
             raise RuntimeError("The track URL is missing.")
+        uploader = data.get("uploader") or data.get("channel") or fallback_uploader
+        artist = data.get("artist") or data.get("creator") or (uploader if is_soundcloud else None)
         return Track(
             title=data.get("title") or "Untitled",
             webpage_url=webpage_url,
             requested_by=requested_by,
             requested_by_id=requested_by_id,
             duration=int(data["duration"]) if data.get("duration") is not None else None,
-            uploader=data.get("uploader") or data.get("channel") or fallback_uploader,
+            uploader=uploader,
             thumbnail_url=cls._extract_thumbnail_url(data, webpage_url),
             channel_url=data.get("channel_url") or data.get("uploader_url") or fallback_channel_url,
             video_id=data.get("id"),
             channel_id=data.get("channel_id"),
-            artist=data.get("artist") or data.get("creator"),
+            artist=artist,
+            is_preview=_is_soundcloud_preview(data) if is_soundcloud else False,
         )

@@ -42,9 +42,9 @@ const els = {
   searchLoading: document.getElementById("search-loading"),
   searchArtists: document.getElementById("search-artists"),
   searchResults: document.getElementById("search-results"),
-  sourceToggle: document.getElementById("source-toggle"),
-  lblYoutube: document.getElementById("lbl-youtube"),
-  lblYtmusic: document.getElementById("lbl-ytmusic"),
+  srcYtmusic: document.getElementById("src-ytmusic"),
+  srcYoutube: document.getElementById("src-youtube"),
+  srcSoundcloud: document.getElementById("src-soundcloud"),
   queueCount: document.getElementById("queue-count"),
   queueEmpty: document.getElementById("queue-empty"),
   queueList: document.getElementById("queue-list"),
@@ -69,7 +69,8 @@ const els = {
   toastContainer: document.getElementById("toast-container"),
 };
 
-let searchSource = localStorage.getItem("loogika_search_source") === "youtube" ? "youtube" : "ytmusic";
+const savedSource = localStorage.getItem("loogika_search_source");
+let searchSource = ["ytmusic", "youtube", "soundcloud"].includes(savedSource) ? savedSource : "ytmusic";
 let currentArtistData = null;
 let currentArtistTab = "top_songs";
 let currentBatchTracks = [];
@@ -301,6 +302,12 @@ function renderQueue() {
     } else {
       sub.textContent = `${formatDuration(track.duration)} · Включил: ${track.requested_by}`;
     }
+    if (track.is_preview) {
+      const previewBadge = document.createElement("span");
+      previewBadge.className = "badge badge-preview";
+      previewBadge.textContent = "Preview (30s)";
+      sub.appendChild(previewBadge);
+    }
     info.appendChild(sub);
     li.appendChild(info);
 
@@ -399,6 +406,12 @@ function renderSearchResults(tracks, artists = []) {
     } else {
       sub.textContent = formatDuration(track.duration);
     }
+    if (track.is_preview) {
+      const previewBadge = document.createElement("span");
+      previewBadge.className = "badge badge-preview";
+      previewBadge.textContent = "Preview (30s)";
+      sub.appendChild(previewBadge);
+    }
     info.appendChild(sub);
     li.appendChild(info);
 
@@ -452,6 +465,12 @@ function buildTrackRow(track) {
   sub.className = "track-sub";
   const subParts = [track.artist || track.uploader, formatDuration(track.duration)].filter(Boolean);
   sub.textContent = subParts.join(" · ");
+  if (track.is_preview) {
+    const previewBadge = document.createElement("span");
+    previewBadge.className = "badge badge-preview";
+    previewBadge.textContent = "Preview (30s)";
+    sub.appendChild(previewBadge);
+  }
   info.append(title, sub);
   li.appendChild(info);
 
@@ -486,7 +505,12 @@ function renderArtistView() {
   els.btnChannelBack.classList.add("hidden");
   els.albumHeader.classList.add("hidden");
   els.channelTitle.textContent = data.artist?.name || "Автор";
-  els.channelSourceBadge.textContent = data.source === "ytmusic" ? "YouTube Music" : "Канал YouTube";
+  const sourceLabels = {
+    ytmusic: "YouTube Music",
+    soundcloud: "SoundCloud",
+    youtube_channel: "Канал YouTube",
+  };
+  els.channelSourceBadge.textContent = sourceLabels[data.source] || "Канал YouTube";
 
   if (isSafeHttpUrl(data.artist?.thumbnail_url)) {
     els.channelAvatar.src = data.artist.thumbnail_url;
@@ -716,19 +740,20 @@ function connectWebSocket() {
 }
 
 function updateSearchSourceUI() {
-  const isYtmusic = searchSource === "ytmusic";
-  els.sourceToggle.checked = isYtmusic;
-  els.lblYtmusic.classList.toggle("active", isYtmusic);
-  els.lblYoutube.classList.toggle("active", !isYtmusic);
+  for (const btn of [els.srcYtmusic, els.srcYoutube, els.srcSoundcloud]) {
+    btn.classList.toggle("active", btn.dataset.source === searchSource);
+  }
 }
 
 function bindEvents() {
   updateSearchSourceUI();
-  els.sourceToggle.addEventListener("change", () => {
-    searchSource = els.sourceToggle.checked ? "ytmusic" : "youtube";
-    localStorage.setItem("loogika_search_source", searchSource);
-    updateSearchSourceUI();
-  });
+  for (const btn of [els.srcYtmusic, els.srcYoutube, els.srcSoundcloud]) {
+    btn.addEventListener("click", () => {
+      searchSource = btn.dataset.source;
+      localStorage.setItem("loogika_search_source", searchSource);
+      updateSearchSourceUI();
+    });
+  }
 
   els.searchInput.addEventListener("input", () => {
     const val = els.searchInput.value.trim();

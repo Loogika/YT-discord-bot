@@ -11,7 +11,7 @@ import discord
 
 from loogika.config import FFMPEG_BEFORE_OPTIONS, FFMPEG_OPTIONS
 from loogika.music.effects import AudioEffect, DEFAULT_AUDIO_EFFECT
-from loogika.music.extractor import TrackExtractor
+from loogika.music.extractor import TrackExtractor, is_soundcloud_url
 from loogika.music.models import Stream, Track
 
 
@@ -458,13 +458,16 @@ class GuildPlayer:
         midstream_retries = 0
         attempt = 1
 
+        is_sc = is_soundcloud_url(track.webpage_url)
+        max_attempts = 1 if is_sc else PLAYBACK_ATTEMPTS
+
         while True:
-            strategy = "opus" if attempt == 1 else "m4a"
+            strategy = "soundcloud" if is_sc else ("opus" if attempt == 1 else "m4a")
             try:
                 await self._play_once(track, attempt, strategy, seek_seconds=seek_seconds)
                 return
             except PlaybackStartupError:
-                if self._cancel_current or attempt >= PLAYBACK_ATTEMPTS:
+                if self._cancel_current or attempt >= max_attempts:
                     raise
                 attempt += 1
                 logger.warning(

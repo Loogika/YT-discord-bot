@@ -17,6 +17,7 @@ class Track:
     channel_id: str | None = None
     artist: str | None = None
     artist_id: str | None = None
+    is_preview: bool = False
     queue_id: str = field(default_factory=lambda: uuid4().hex)
 
     def to_dict(self) -> dict[str, Any]:
@@ -34,6 +35,7 @@ class Track:
             "channel_id": self.channel_id,
             "artist": self.artist,
             "artist_id": self.artist_id,
+            "is_preview": self.is_preview,
         }
 
 

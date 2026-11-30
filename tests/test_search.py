@@ -2,8 +2,12 @@ import unittest
 from unittest.mock import patch
 
 from loogika.cogs.music_search import build_search_embed, format_duration
-from loogika.config import YTDL_STREAM_M4A_OPTIONS, YTDL_STREAM_OPUS_OPTIONS
-from loogika.music.extractor import TrackExtractor
+from loogika.config import (
+    YTDL_SOUNDCLOUD_STREAM_OPTIONS,
+    YTDL_STREAM_M4A_OPTIONS,
+    YTDL_STREAM_OPUS_OPTIONS,
+)
+from loogika.music.extractor import TrackExtractor, is_soundcloud_url
 from loogika.music.models import Track
 
 
@@ -130,6 +134,101 @@ class TrackSearchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(extract.call_args.args[0], "https://www.youtube.com/@artist/videos")
         self.assertEqual(title1, "Artist Name")
         self.assertEqual(title2, "Artist Name")
+        self.assertEqual(tracks1[0].requested_by, "alice")
+        self.assertEqual(tracks2[0].requested_by, "bob")
+
+    def test_is_soundcloud_url_variants(self) -> None:
+        self.assertTrue(is_soundcloud_url("https://soundcloud.com/artist/track"))
+        self.assertTrue(is_soundcloud_url("https://m.soundcloud.com/artist/track"))
+        self.assertTrue(is_soundcloud_url("https://on.soundcloud.com/abc123"))
+        self.assertTrue(is_soundcloud_url("https://snd.sc/xyz"))
+        self.assertFalse(is_soundcloud_url("https://www.youtube.com/watch?v=123"))
+        self.assertFalse(is_soundcloud_url("https://evil-soundcloud.com/a"))
+        self.assertFalse(is_soundcloud_url(None))
+
+    async def test_search_soundcloud_extracts_fields_and_preview_flag(self) -> None:
+        extractor = TrackExtractor()
+        result = {
+            "entries": [
+                {
+                    "_type": "url",
+                    "id": "111",
+                    "title": "Full SC Track",
+                    "url": "https://api.soundcloud.com/tracks/111",
+                    "webpage_url": "https://soundcloud.com/artist/full",
+                    "uploader": "SC Artist",
+                    "uploader_url": "https://soundcloud.com/artist",
+                    "duration": 180.5,
+                    "thumbnails": [{"url": "https://i1.sndcdn.com/small.jpg"}, {"url": "https://i1.sndcdn.com/orig.jpg"}],
+                },
+                {
+                    "_type": "url",
+                    "id": "222",
+                    "title": "Go+ Preview Track",
+                    "webpage_url": "https://soundcloud.com/artist/go-plus",
+                    "uploader": "SC Artist",
+                    "uploader_url": "https://soundcloud.com/artist",
+                    "duration": 30,
+                    "formats": [{"format_id": "hls_aac_96k_preview", "url": "https://cf-hls/preview/1"}],
+                },
+            ]
+        }
+
+        with patch.object(TrackExtractor, "_extract_collection", return_value=result):
+            tracks = await extractor.search_soundcloud("test", "alice")
+
+        self.assertEqual(len(tracks), 2)
+        self.assertEqual(tracks[0].webpage_url, "https://soundcloud.com/artist/full")
+        self.assertEqual(tracks[0].artist, "SC Artist")
+        self.assertEqual(tracks[0].channel_url, "https://soundcloud.com/artist")
+        self.assertEqual(tracks[0].thumbnail_url, "https://i1.sndcdn.com/orig.jpg")
+        self.assertFalse(tracks[0].is_preview)
+        self.assertTrue(tracks[1].is_preview)
+
+    async def test_resolve_stream_selects_soundcloud_options(self) -> None:
+        extractor = TrackExtractor()
+        track = Track(
+            title="SC Track",
+            webpage_url="https://soundcloud.com/artist/track",
+            requested_by="alice",
+        )
+        result = {
+            "url": "https://cf-hls-media.sndcdn.com/playlist.m3u8",
+            "format_id": "hls_aac_160k",
+            "protocol": "m3u8_native",
+            "acodec": "mp4a.40.2",
+        }
+
+        with patch.object(TrackExtractor, "_extract_one", return_value=result) as extract:
+            stream = await extractor.resolve_stream(track, "opus")
+
+        self.assertEqual(stream.strategy, "soundcloud")
+        self.assertIs(extract.call_args.args[1], YTDL_SOUNDCLOUD_STREAM_OPTIONS)
+
+    async def test_fetch_soundcloud_artist_normalizes_and_caches(self) -> None:
+        extractor = TrackExtractor()
+        result = {
+            "uploader": "SC Artist",
+            "uploader_url": "https://soundcloud.com/artist",
+            "entries": [
+                {
+                    "_type": "url",
+                    "id": "111",
+                    "title": "SC Song",
+                    "webpage_url": "https://soundcloud.com/artist/song",
+                    "duration": 150,
+                }
+            ],
+        }
+
+        with patch.object(TrackExtractor, "_extract_collection", return_value=result) as extract:
+            name1, tracks1 = await extractor.fetch_soundcloud_artist("https://soundcloud.com/artist?ref=share", "alice")
+            name2, tracks2 = await extractor.fetch_soundcloud_artist("https://soundcloud.com/artist", "bob")
+
+        self.assertEqual(extract.call_count, 1)
+        self.assertEqual(extract.call_args.args[0], "https://soundcloud.com/artist/tracks")
+        self.assertEqual(name1, "SC Artist")
+        self.assertEqual(name2, "SC Artist")
         self.assertEqual(tracks1[0].requested_by, "alice")
         self.assertEqual(tracks2[0].requested_by, "bob")
 

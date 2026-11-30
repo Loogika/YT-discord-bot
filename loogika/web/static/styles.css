@@ -483,12 +483,21 @@ body {
 
 .segmented {
   display: inline-flex;
+  flex-wrap: wrap;
   background: var(--surface-alt);
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 2px;
   gap: 2px;
-  width: fit-content;
+  max-width: 100%;
+}
+
+.badge-preview {
+  border-color: var(--warning);
+  color: #f9d581;
+  font-size: 0.72rem;
+  padding: 0.1rem 0.4rem;
+  margin-left: 0.35rem;
 }
 
 .segmented-btn {
