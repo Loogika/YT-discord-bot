@@ -156,6 +156,18 @@ class YTMusicService:
             "type": release_type,
         }
 
+    @staticmethod
+    def _sort_releases_by_year(releases: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        def _year_key(rel: dict[str, Any]) -> tuple[int, int]:
+            raw = rel.get("year")
+            if raw is not None:
+                match = re.search(r"\d{4}", str(raw))
+                if match:
+                    return (0, -int(match.group(0)))
+            return (1, 0)
+
+        return sorted(releases, key=_year_key)
+
     async def search_music(self, query: str, limit: int = 10) -> dict[str, Any]:
         cache_key = (query.strip().lower(), limit)
         now = time.monotonic()
@@ -297,18 +309,22 @@ class YTMusicService:
             is not None
         ][:25]
 
-        albums = [
-            rel
-            for item in ((data.get("albums") or {}).get("results") or [])
-            if isinstance(item, dict)
-            and (rel := self._normalize_release(item, "album")) is not None
-        ]
-        singles = [
-            rel
-            for item in ((data.get("singles") or {}).get("results") or [])
-            if isinstance(item, dict)
-            and (rel := self._normalize_release(item, "single")) is not None
-        ]
+        albums = self._sort_releases_by_year(
+            [
+                rel
+                for item in ((data.get("albums") or {}).get("results") or [])
+                if isinstance(item, dict)
+                and (rel := self._normalize_release(item, "album")) is not None
+            ]
+        )
+        singles = self._sort_releases_by_year(
+            [
+                rel
+                for item in ((data.get("singles") or {}).get("results") or [])
+                if isinstance(item, dict)
+                and (rel := self._normalize_release(item, "single")) is not None
+            ]
+        )
 
         result = {
             "source": "ytmusic",

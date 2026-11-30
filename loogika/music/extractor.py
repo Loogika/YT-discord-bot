@@ -86,6 +86,7 @@ class TrackExtractor:
 
     def __init__(self) -> None:
         self._channel_cache: dict[str, tuple[float, str, tuple[Track, ...]]] = {}
+        self._soundcloud_albums_cache: dict[str, list[dict[str, Any]]] = {}
 
     @staticmethod
     def _normalize_channel_url(channel_url: str) -> str:
@@ -231,10 +232,10 @@ class TrackExtractor:
         self,
         channel_url: str,
         requested_by: str = "",
-        limit: int = 25,
+        limit: int = 20,
         *,
         requested_by_id: int | None = None,
-    ) -> tuple[str, list[Track]]:
+    ) -> tuple[str, list[Track], list[dict[str, Any]]]:
         target_url = self._normalize_soundcloud_artist_url(channel_url)
         now = time.monotonic()
         cached = self._channel_cache.get(target_url)
@@ -258,29 +259,46 @@ class TrackExtractor:
                 )
                 for t in cached_tracks
             ]
-            return cached_title, rebound
+            cached_albums = self._soundcloud_albums_cache.get(target_url, [])
+            return cached_title, rebound, cached_albums
 
-        options = {**YTDL_SOUNDCLOUD_SEARCH_OPTIONS, "playlistend": limit}
-        data = await asyncio.to_thread(self._extract_collection, target_url, options)
+        full_options = {
+            **YTDL_SOUNDCLOUD_SEARCH_OPTIONS,
+            "extract_flat": False,
+            "ignoreerrors": True,
+            "playlistend": limit,
+        }
+        data = await asyncio.to_thread(self._extract_collection, target_url, full_options)
+        entries = [e for e in (data.get("entries") or []) if e and self._is_video_candidate(e)]
+
+        # Fallback to flat extraction if all tracks were skipped (e.g. DRM-only tracks)
+        if not entries:
+            flat_options = {
+                **YTDL_SOUNDCLOUD_SEARCH_OPTIONS,
+                "ignoreerrors": True,
+                "playlistend": limit,
+            }
+            data = await asyncio.to_thread(self._extract_collection, target_url, flat_options)
+            entries = [e for e in (data.get("entries") or []) if e and self._is_video_candidate(e)]
+
         artist_name = str(
             data.get("uploader") or data.get("channel") or data.get("title") or "SoundCloud Artist"
         )
         fallback_channel = data.get("uploader_url") or data.get("channel_url") or channel_url
-        tracks: list[Track] = []
-        for entry in data.get("entries", ()):
-            if not entry or not self._is_video_candidate(entry):
-                continue
-            tracks.append(
-                self._track_from_data(
-                    entry,
-                    requested_by,
-                    requested_by_id=requested_by_id,
-                    fallback_channel_url=fallback_channel,
-                    fallback_uploader=artist_name,
-                    is_soundcloud=True,
-                )
+        tracks: list[Track] = [
+            self._track_from_data(
+                entry,
+                requested_by,
+                requested_by_id=requested_by_id,
+                fallback_channel_url=fallback_channel,
+                fallback_uploader=artist_name,
+                is_soundcloud=True,
             )
-        if not tracks:
+            for entry in entries
+        ]
+
+        albums = await self._fetch_soundcloud_albums(channel_url)
+        if not tracks and not albums:
             raise RuntimeError("No playable tracks found for this SoundCloud artist.")
 
         self._channel_cache[target_url] = (
@@ -288,7 +306,84 @@ class TrackExtractor:
             artist_name,
             tuple(tracks),
         )
-        return artist_name, tracks
+        self._soundcloud_albums_cache[target_url] = albums
+        return artist_name, tracks, albums
+
+    async def _fetch_soundcloud_albums(self, channel_url: str, limit: int = 20) -> list[dict[str, Any]]:
+        parsed = urlparse(channel_url.strip())
+        base_path = parsed.path.rstrip("/")
+        for suffix in ("/tracks", "/popular-tracks", "/albums", "/sets"):
+            if base_path.endswith(suffix):
+                base_path = base_path[: -len(suffix)]
+                break
+        albums_url = f"{parsed.scheme}://{parsed.netloc}{base_path}/albums"
+        options = {**YTDL_SOUNDCLOUD_SEARCH_OPTIONS, "ignoreerrors": True, "playlistend": limit}
+        try:
+            data = await asyncio.to_thread(self._extract_collection, albums_url, options)
+        except Exception:
+            return []
+
+        import base64
+
+        albums: list[dict[str, Any]] = []
+        for entry in data.get("entries") or []:
+            if not isinstance(entry, dict):
+                continue
+            set_url = entry.get("webpage_url") or entry.get("url")
+            if not isinstance(set_url, str) or not set_url:
+                continue
+            encoded = base64.urlsafe_b64encode(set_url.encode("utf-8")).decode("ascii").rstrip("=")
+            albums.append(
+                {
+                    "browse_id": f"scset_{encoded}",
+                    "title": str(entry.get("title") or "Album"),
+                    "year": None,
+                    "thumbnail_url": self._extract_thumbnail_url(entry, set_url),
+                    "type": "album",
+                }
+            )
+        return albums
+
+    async def fetch_soundcloud_album(
+        self,
+        album_url: str,
+        requested_by: str = "",
+        limit: int = 50,
+        *,
+        requested_by_id: int | None = None,
+    ) -> dict[str, Any]:
+        options = {
+            **YTDL_SOUNDCLOUD_SEARCH_OPTIONS,
+            "extract_flat": False,
+            "ignoreerrors": True,
+            "playlistend": limit,
+        }
+        data = await asyncio.to_thread(self._extract_collection, album_url, options)
+        album_title = str(data.get("title") or "SoundCloud Album")
+        artist_name = data.get("uploader") or data.get("channel")
+        album_thumb = self._extract_thumbnail_url(data, album_url)
+        tracks = [
+            self._track_from_data(
+                entry,
+                requested_by,
+                requested_by_id=requested_by_id,
+                fallback_uploader=artist_name,
+                is_soundcloud=True,
+            ).to_dict()
+            for entry in (data.get("entries") or [])
+            if entry and self._is_video_candidate(entry)
+        ]
+        if not tracks:
+            raise RuntimeError("No playable tracks in this SoundCloud album (may be DRM protected).")
+        return {
+            "browse_id": album_url,
+            "title": album_title,
+            "year": None,
+            "artist": artist_name,
+            "artist_id": None,
+            "thumbnail_url": album_thumb,
+            "tracks": tracks,
+        }
 
     async def search_tracks(
         self,

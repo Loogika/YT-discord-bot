@@ -371,7 +371,7 @@ class WebServer:
 
         if channel_url and (is_soundcloud_url(channel_url) or source_hint == "soundcloud"):
             try:
-                artist_name, tracks = await self.bot.players.extractor.fetch_soundcloud_artist(
+                artist_name, tracks, albums = await self.bot.players.extractor.fetch_soundcloud_artist(
                     channel_url=channel_url,
                     requested_by=user.display_name,
                     requested_by_id=user.user_id,
@@ -381,7 +381,7 @@ class WebServer:
                         "source": "soundcloud",
                         "artist": {"name": artist or uploader or artist_name},
                         "top_songs": [track.to_dict() for track in tracks],
-                        "albums": [],
+                        "albums": albums,
                         "singles": [],
                     }
                 )
@@ -440,6 +440,18 @@ class WebServer:
         if not browse_id:
             return error_response(400, "missing_album_id", "Album ID is required.")
         try:
+            if browse_id.startswith("scset_"):
+                import base64
+
+                encoded = browse_id[len("scset_") :]
+                padding = "=" * (-len(encoded) % 4)
+                album_url = base64.urlsafe_b64decode((encoded + padding).encode("ascii")).decode("utf-8")
+                album = await self.bot.players.extractor.fetch_soundcloud_album(
+                    album_url,
+                    requested_by=user.display_name,
+                    requested_by_id=user.user_id,
+                )
+                return web.json_response(album)
             album = await self.ytmusic.get_album_tracks(browse_id)
             return web.json_response(album)
         except Exception as exc:

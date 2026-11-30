@@ -81,12 +81,15 @@ class YTMusicServiceTests(unittest.IsolatedAsyncioTestCase):
             "songs": {"browseId": "VL_SONGS"},
             "albums": {
                 "results": [
-                    {"browseId": "MPREb_1", "title": "Album 1", "year": "2020", "thumbnails": [{"url": "https://img/alb.jpg"}]}
+                    {"browseId": "MPREb_old", "title": "Old Album", "year": "2010", "thumbnails": [{"url": "https://img/old.jpg"}]},
+                    {"browseId": "MPREb_none", "title": "No Year Album", "year": None, "thumbnails": []},
+                    {"browseId": "MPREb_new", "title": "New Album", "year": "2024", "thumbnails": [{"url": "https://img/new.jpg"}]},
                 ]
             },
             "singles": {
                 "results": [
-                    {"browseId": "MPREb_2", "title": "Single 1", "year": "2022", "thumbnails": [{"url": "https://img/sng.jpg"}]}
+                    {"browseId": "MPREb_s1", "title": "Single 2018", "year": "2018", "thumbnails": []},
+                    {"browseId": "MPREb_s2", "title": "Single 2023", "year": "2023", "thumbnails": [{"url": "https://img/sng.jpg"}]},
                 ]
             },
         }
@@ -109,9 +112,9 @@ class YTMusicServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(client.get_artist.call_count, 1)
         self.assertEqual(client.get_playlist.call_count, 1)
         self.assertEqual(len(page1["top_songs"]), 25)
-        self.assertEqual(len(page1["albums"]), 1)
+        self.assertEqual([a["title"] for a in page1["albums"]], ["New Album", "Old Album", "No Year Album"])
         self.assertEqual(page1["albums"][0]["type"], "album")
-        self.assertEqual(len(page1["singles"]), 1)
+        self.assertEqual([s["title"] for s in page1["singles"]], ["Single 2023", "Single 2018"])
         self.assertEqual(page1["singles"][0]["type"], "single")
         self.assertEqual(page1, page2)
 

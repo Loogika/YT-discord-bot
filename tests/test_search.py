@@ -207,7 +207,7 @@ class TrackSearchTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_fetch_soundcloud_artist_normalizes_and_caches(self) -> None:
         extractor = TrackExtractor()
-        result = {
+        tracks_result = {
             "uploader": "SC Artist",
             "uploader_url": "https://soundcloud.com/artist",
             "entries": [
@@ -220,17 +220,41 @@ class TrackSearchTests(unittest.IsolatedAsyncioTestCase):
                 }
             ],
         }
+        albums_result = {
+            "entries": [
+                {
+                    "id": "999",
+                    "title": "SC Album",
+                    "url": "https://soundcloud.com/artist/sets/sc-album",
+                }
+            ]
+        }
 
-        with patch.object(TrackExtractor, "_extract_collection", return_value=result) as extract:
-            name1, tracks1 = await extractor.fetch_soundcloud_artist("https://soundcloud.com/artist?ref=share", "alice")
-            name2, tracks2 = await extractor.fetch_soundcloud_artist("https://soundcloud.com/artist", "bob")
+        with patch.object(
+            TrackExtractor,
+            "_extract_collection",
+            side_effect=[tracks_result, albums_result],
+        ) as extract:
+            name1, tracks1, albums1 = await extractor.fetch_soundcloud_artist(
+                "https://soundcloud.com/artist?ref=share",
+                "alice",
+            )
+            name2, tracks2, albums2 = await extractor.fetch_soundcloud_artist(
+                "https://soundcloud.com/artist",
+                "bob",
+            )
 
-        self.assertEqual(extract.call_count, 1)
-        self.assertEqual(extract.call_args.args[0], "https://soundcloud.com/artist/tracks")
+        self.assertEqual(extract.call_count, 2)
+        self.assertEqual(extract.call_args_list[0].args[0], "https://soundcloud.com/artist/tracks")
+        self.assertEqual(extract.call_args_list[1].args[0], "https://soundcloud.com/artist/albums")
         self.assertEqual(name1, "SC Artist")
         self.assertEqual(name2, "SC Artist")
+        self.assertEqual(tracks1[0].duration, 150)
         self.assertEqual(tracks1[0].requested_by, "alice")
         self.assertEqual(tracks2[0].requested_by, "bob")
+        self.assertEqual(len(albums1), 1)
+        self.assertTrue(albums1[0]["browse_id"].startswith("scset_"))
+        self.assertEqual(albums1, albums2)
 
 
 if __name__ == "__main__":

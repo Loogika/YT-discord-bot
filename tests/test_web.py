@@ -97,10 +97,10 @@ class FakeWebExtractor:
         self,
         channel_url: str,
         requested_by: str = "",
-        limit: int = 25,
+        limit: int = 20,
         *,
         requested_by_id: int | None = None,
-    ) -> tuple[str, list[Track]]:
+    ) -> tuple[str, list[Track], list[dict[str, object]]]:
         return (
             "SC Artist",
             [
@@ -115,6 +115,7 @@ class FakeWebExtractor:
                     channel_url=channel_url,
                 )
             ],
+            [{"browse_id": "scset_aHR0cHM6Ly9zb3VuZGNsb3VkLmNvbS9zYy1hcnRpc3Qvc2V0cy9hbGI", "title": "SC Set", "year": None, "thumbnail_url": None, "type": "album"}],
         )
 
 

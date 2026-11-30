@@ -519,7 +519,7 @@ function renderArtistView() {
     els.channelAvatar.classList.add("hidden");
   }
 
-  const hasReleases = data.source === "ytmusic" && ((data.albums?.length || 0) > 0 || (data.singles?.length || 0) > 0);
+  const hasReleases = (data.albums?.length || 0) > 0 || (data.singles?.length || 0) > 0;
   if (hasReleases) {
     els.channelTabs.classList.remove("hidden");
   } else {
@@ -548,7 +548,16 @@ function renderArtistView() {
     els.channelReleases.classList.remove("hidden");
     els.btnChannelAddAll.classList.add("hidden");
     currentBatchTracks = [];
-    const releases = [...(data.albums || []), ...(data.singles || [])];
+    const releases = [...(data.albums || []), ...(data.singles || [])].sort((a, b) => {
+      const ya = parseInt(a.year, 10);
+      const yb = parseInt(b.year, 10);
+      const validA = !Number.isNaN(ya);
+      const validB = !Number.isNaN(yb);
+      if (validA && validB) return yb - ya;
+      if (validA) return -1;
+      if (validB) return 1;
+      return 0;
+    });
     for (const rel of releases) {
       const card = document.createElement("button");
       card.type = "button";
