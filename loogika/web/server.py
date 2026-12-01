@@ -11,7 +11,7 @@ from aiohttp import WSMsgType, web
 
 from loogika.music.effects import AUDIO_EFFECTS, get_audio_effect
 from loogika.music.extractor import is_soundcloud_url
-from loogika.music.models import Track
+from loogika.music.models import Track, infer_track_source
 from loogika.music.ytmusic import YTMusicService
 from loogika.web.auth import (
     DiscordOAuthHandlers,
@@ -463,9 +463,16 @@ class WebServer:
 
     @staticmethod
     def _track_from_payload(raw_track: dict[str, Any], user: SessionUser) -> Track:
+        webpage_url = str(raw_track["webpage_url"])
+        raw_source = str(raw_track.get("source") or "").strip().lower()
+        source = (
+            raw_source
+            if raw_source in {"ytmusic", "youtube", "soundcloud"}
+            else infer_track_source(webpage_url)
+        )
         return Track(
             title=str(raw_track.get("title") or "Untitled"),
-            webpage_url=str(raw_track["webpage_url"]),
+            webpage_url=webpage_url,
             requested_by=user.display_name,
             requested_by_id=user.user_id,
             duration=(
@@ -509,6 +516,7 @@ class WebServer:
                 else None
             ),
             is_preview=bool(raw_track.get("is_preview", False)),
+            source=source,
         )
 
     async def handle_queue_add(self, request: web.Request) -> web.Response:

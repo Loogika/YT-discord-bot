@@ -1,155 +1,164 @@
 # LoogikaBot
 
-Minimal Discord music bot skeleton using `discord.py`, `yt-dlp`, and `ffmpeg`.
+Музыкальный Discord-бот для размещения на собственном выделенном (VPS) или домашнем сервере. Поддерживает все базовые функции музыкальных ботов, работает с **YouTube**, **YouTube Music** и **SoundCloud**, имеет **веб-интерфейс** для управления очередью прямо из браузера и встроенное **логирование**.
 
-## Setup
+---
 
-1. Install Python 3.11+.
-2. Install `ffmpeg` and make sure `ffmpeg.exe` is available in `PATH`.
-3. Install dependencies:
+## Возможности
 
-```powershell
+- **Три платформы в одном месте:** поиск и воспроизведение с **YouTube**, **YouTube Music** и **SoundCloud** (включая прямые ссылки, 30-секундные превью для Go+ треков, страницы артистов и альбомов с обложками).
+- **Все базовые функции плеера:** очередь треков, пауза/продолжение, пропуск, остановка, автовыход из пустого канала и аудиоэффекты (`normal`, `phone`, `crushed`, `radio`).
+- **Веб-интерфейс:** авторизация через Discord, отображение текущего трека в реальном времени (WebSocket), управление очередью (перетаскивание мышью, кнопки вверх/вниз/удаление), значки платформ в очереди и плеере, просмотр популярных треков и альбомов артистов.
+- **Логирование и мониторинг:** структурированные JSON-логи и готовый стек **Grafana Alloy + Loki + Grafana** для удобного просмотра ошибок и событий.
+
+---
+
+## Как установить и запустить
+
+Выберите подходящий сценарий в зависимости от того, нужен ли вам только бот в Discord или полный комплект с веб-панелью и графиками логов.
+
+### Подготовка (общая для всех сценариев)
+
+1. Создайте приложение и бота в [Discord Developer Portal](https://discord.com/developers/applications) и скопируйте **Token**.
+2. В разделе **OAuth2 → URL Generator** выберите:
+   - **Scopes:** `bot`, `applications.commands`
+   - **Bot Permissions:** `Connect`, `Speak`
+3. Пригласите бота на свой сервер по сгенерированной ссылке.
+4. Склонируйте репозиторий и создайте файл настроек `.env` из примера:
+
+```bash
+git clone https://github.com/Loogika/YT-discord-bot.git
+cd YT-discord-bot
+cp .env.example .env
+```
+
+> На Windows PowerShell вместо `cp` можно выполнить `Copy-Item .env.example .env`.
+
+---
+
+### Сценарий 1. Минимальный режим (только Discord-бот)
+
+Подходит для домашнего ПК или простого сервера, если вам нужны только slash-команды в Discord без веб-интерфейса и Grafana.
+
+#### Вариант А: Через Docker
+
+1. Откройте `.env` и заполните минимум:
+
+```env
+DISCORD_TOKEN=ваш_токен_бота
+DISCORD_GUILD_ID=id_вашего_сервера   # необязательно, но ускоряет обновление команд
+WEB_ENABLED=false
+```
+
+2. Запустите только контейнер бота:
+
+```bash
+docker compose up --build -d bot
+```
+
+#### Вариант Б: Локально на Python (без Docker)
+
+1. Установите **Python 3.11+** и **FFmpeg** (убедитесь, что `ffmpeg` доступен в `PATH`).
+2. Установите зависимости:
+
+```bash
 python -m pip install -r requirements.txt
 ```
 
-4. Copy `.env.example` to `.env` and fill in:
+3. Заполните `.env` (как в пункте выше, с `WEB_ENABLED=false`) и запустите:
 
-```env
-DISCORD_TOKEN=your_bot_token
-DISCORD_GUILD_ID=your_test_server_id
-```
-
-5. Run:
-
-```powershell
+```bash
 python bot.py
 ```
 
-> [!IMPORTANT]
-> **Silent voice / no audio with `discord.py 2.7.1`:** `requirements.txt` pins `davey>=0.1.0,<0.2.0`. Newer `davey>=0.2.0` releases have a DAVE E2EE key-transition issue with `discord.py 2.7.1` where the green speaking ring lights up in Discord, but listeners hear silence. Keep `davey` on `0.1.x` (tested with `0.1.7`).
->
-> **YouTube `403 Forbidden` on VPS/datacenter IPs:** `yt-dlp` HTTP headers are forwarded to `ffmpeg`, and the fallback strategy automatically retries using `web_safari` / `android` YouTube player clients if the primary `opus` stream fails to start.
+---
 
-## Docker Compose
+### Сценарий 2. Полный режим (Discord + Веб-панель + Логирование)
 
-The runtime image contains Python, FFmpeg, Deno, and the yt-dlp EJS components.
-This resolves the missing JavaScript runtime warning (`z2`) inside the container.
+Рекомендуемый вариант для выделенного сервера (VPS) или домашнего хоста, где хочется управлять музыкой через браузер и видеть логи в Grafana.
 
-Build and start the bot:
+1. В [Discord Developer Portal](https://discord.com/developers/applications) откройте **OAuth2 → General**:
+   - Скопируйте **Client ID** и **Client Secret**.
+   - В **Redirects** добавьте адрес обратного вызова, например:
+     - локально: `http://127.0.0.1:8080/auth/callback`
+     - на сервере с доменом: `https://ваш-домен.ru/auth/callback`
+2. Заполните `.env`:
 
-```powershell
+```env
+DISCORD_TOKEN=ваш_токен_бота
+DISCORD_GUILD_ID=id_вашего_сервера
+
+WEB_ENABLED=true
+WEB_HOST=0.0.0.0
+WEB_PORT=8080
+WEB_PUBLIC_URL=http://127.0.0.1:8080   # или https://ваш-домен.ru
+DISCORD_CLIENT_ID=ваш_client_id
+DISCORD_CLIENT_SECRET=ваш_client_secret
+WEB_SESSION_SECRET=случайная_длинная_строка
+
+GRAFANA_ADMIN_PASSWORD=надёжный_пароль
+```
+
+3. Поднимите весь стек через Docker Compose (образ уже включает Python, FFmpeg и Deno для стабильной работы `yt-dlp`):
+
+```bash
 docker compose up --build -d
 ```
 
-View logs:
+После запуска:
+- **Веб-интерфейс бота:** `http://127.0.0.1:8080` (или ваш домен через HTTPS reverse proxy).
+- **Grafana (логи):** `http://127.0.0.1:3000` (логин `admin`, пароль из `GRAFANA_ADMIN_PASSWORD`).
 
-```powershell
-docker compose logs -f bot
-```
-
-Stop the bot:
-
-```powershell
-docker compose down
-```
-
-Grafana is available at [http://127.0.0.1:3000](http://127.0.0.1:3000).
-The default username is `admin`; set `GRAFANA_ADMIN_PASSWORD` in `.env`.
-
-The observability pipeline is:
-
-```text
-bot JSON stdout -> Docker logs -> Grafana Alloy -> Loki -> Grafana
-```
-
-Only containers with the `observability.logs=true` label are collected. Loki
-keeps logs for seven days. Grafana, Loki, and Alloy data is persisted in Docker
-volumes.
-
-Useful Loki queries in Grafana Explore:
-
-```logql
-{compose_service="bot"}
-{compose_service="bot", level="ERROR"}
-{compose_service="bot", error_code="z4"}
-{compose_service="bot", event="track.search.completed"} | json
-```
-
-On a VPS, port `3000` remains bound to localhost. Access it through an SSH
-tunnel or place an authenticated HTTPS reverse proxy in front of Grafana.
-
-Before VPS deployment, run the read-only audit script:
+#### Полезные команды Docker
 
 ```bash
-bash scripts/vps-audit.sh
+docker compose logs -f bot   # смотреть логи бота
+docker compose down          # остановить все сервисы
 ```
 
-The optional systemd unit in `deploy/loogikabot.service` starts the complete
-Compose stack from `/opt/loogikabot` after reboot.
+> Подробная инструкция по развёртыванию на VPS (аудит, `systemd`-автозапуск, обратный прокси) лежит в [docs/vps-deployment.md](docs/vps-deployment.md).
 
-After cloning the repository and creating `.env`, deploy with:
+---
 
-```bash
-bash scripts/vps-deploy.sh
-```
+## Команды в Discord
 
-The Dockerfile uses two stages:
+| Команда | Описание |
+| --- | --- |
+| `/play <запрос или ссылка>` | Найти трек на YouTube или сразу добавить по ссылке (YouTube / SoundCloud) |
+| `/skip` | Пропустить текущий трек |
+| `/pause` | Поставить воспроизведение на паузу |
+| `/resume` | Продолжить воспроизведение |
+| `/stop` | Остановить музыку и очистить очередь |
+| `/effect <пресет>` | Включить аудиоэффект (`normal`, `phone`, `crushed`, `radio`) |
+| `/queue` | Показать текущую очередь |
+| `/now-playing` | Показать текущий трек и статус |
+| `/leave` | Отключить бота от голосового канала |
 
-- `builder` installs Python dependencies and downloads Deno
-- `runtime` contains only the application runtime, FFmpeg, Deno, and certificates
+При запуске трека бот отправляет карточку **Playing** с кнопками управления (доступны участникам того же голосового канала).
 
-The real `.env` file is passed by Compose at runtime and is excluded from the
-Docker build context.
+### Синхронизация slash-команд
 
-## Commands
+- Укажите `DISCORD_GUILD_ID` для мгновенного обновления команд на конкретном сервере, либо оставьте поле пустым для глобальных команд.
+- Параметр `DISCORD_CLEAR_STALE_COMMANDS=true` (по умолчанию) автоматически убирает дубликаты команд из противоположной области.
+- Владелец бота может принудительно обновить команды командой `@LoogikaBot sync [auto|guild|global|clear]`.
 
-- `/play query` - play a track or add it to the queue
-- `/skip` - skip the current track
-- `/pause` - pause playback
-- `/resume` - resume playback
-- `/stop` - stop playback and clear the queue
-- `/effect preset` - set `normal`, `phone`, `crushed`, or `radio` for upcoming tracks
-- `/queue` - show the current queue
-- `/now-playing` - show the current track, requester, and status
-- `/leave` - disconnect the bot
+---
 
-When a track starts playing, the bot posts a **Playing** embed showing who requested it and an interactive **Skip** button (usable by members in the same voice channel).
+## Важные примечания
 
-### Slash-command synchronization
+> [!IMPORTANT]
+> - **Тишина в голосовом канале с `discord.py 2.7.1`:** в `requirements.txt` зафиксирована версия `davey>=0.1.0,<0.2.0`. В более новых версиях `davey>=0.2.0` есть проблема с ключами DAVE E2EE, из-за которой зелёный кружок активности горит, но звука нет. Оставляйте `davey` на ветке `0.1.x`.
+> - **Ошибки `403 Forbidden` на YouTube с VPS:** бот автоматически пробрасывает HTTP-заголовки `yt-dlp` в `ffmpeg` и при сбое переключается на резервные клиенты (`web_safari` / `android`).
 
-- Set `DISCORD_GUILD_ID` for instant guild-scoped command updates during development or on a dedicated server.
-- Leave `DISCORD_GUILD_ID` empty for global commands.
-- `DISCORD_CLEAR_STALE_COMMANDS=true` (default) automatically clears stale commands from the opposite scope (global vs guild) so users do not see old or duplicate commands.
-- The bot owner can also run `@LoogikaBot sync [auto|guild|global|clear]` to force a resync or wipe stale commands.
+---
 
-`query` can be a YouTube URL or search text. A direct URL is queued immediately.
-Text search returns up to ten YouTube video candidates in an embed; the user
-chooses one from the dropdown before the bot joins voice and queues it.
+## Структура проекта
 
-## Project structure
-
-- `bot.py` - application entry point
-- `loogika/bot.py` - bot lifecycle and extension loading
-- `loogika/cogs/` - flat slash commands
-- `loogika/music/` - track extraction, queues, and playback
-- `Dockerfile` - two-stage production image
-- `compose.yaml` - local and VPS container orchestration
-- `observability/` - Alloy, Loki, and provisioned Grafana configuration
-- `docs/known-issues.md` - stable descriptions of z1-z5
-- `docs/yt-dlp-options.md` - yt-dlp option rationale and future candidates
-- `scripts/vps-audit.sh` - compact read-only VPS environment report
-- `scripts/vps-deploy.sh` - validate, build, and start the VPS Compose stack
-- `deploy/loogikabot.service` - optional Compose autostart unit for VPS
-- `docs/vps-deployment.md` - VPS deployment and verification runbook
-
-## Discord Developer Portal
-
-Enable these OAuth2 scopes when inviting the bot:
-
-- `bot`
-- `applications.commands`
-
-Bot permissions needed for this skeleton:
-
-- Connect
-- Speak
+- `bot.py` — точка входа
+- `loogika/bot.py` — жизненный цикл бота и загрузка модулей
+- `loogika/cogs/` — slash-команды и Discord-интерфейс
+- `loogika/music/` — поиск, очередь, плеер, аудиоэффекты, интеграция с YouTube Music и SoundCloud
+- `loogika/web/` — веб-сервер (`aiohttp`), авторизация Discord OAuth2 и фронтенд
+- `observability/` — конфигурация Grafana Alloy, Loki и дашбордов Grafana
+- `scripts/` и `deploy/` — скрипты для аудита и деплоя на VPS
+- `docs/` — документация по деплою и известным проблемам

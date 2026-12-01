@@ -24,6 +24,7 @@ const els = {
   nowPlayingEmpty: document.getElementById("now-playing-empty"),
   nowPlayingBody: document.getElementById("now-playing-body"),
   npThumb: document.getElementById("np-thumb"),
+  npPlatform: document.getElementById("np-platform"),
   npTitle: document.getElementById("np-title"),
   npUploaderBtn: document.getElementById("np-uploader-btn"),
   npUploaderText: document.getElementById("np-uploader-text"),
@@ -180,6 +181,68 @@ function renderEffects() {
   }
 }
 
+const PLATFORM_ICONS = {
+  ytmusic: {
+    label: "YouTube Music",
+    svg: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#FF0000"/><circle cx="12" cy="12" r="6.5" fill="none" stroke="#FFFFFF" stroke-width="1.5"/><polygon points="10,8.7 16,12 10,15.3" fill="#FFFFFF"/></svg>',
+  },
+  youtube: {
+    label: "YouTube",
+    svg: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="1.5" y="4.5" width="21" height="15" rx="4.2" fill="#FF0000"/><polygon points="10,8.5 16.2,12 10,15.5" fill="#FFFFFF"/></svg>',
+  },
+  soundcloud: {
+    label: "SoundCloud",
+    svg: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.2 17.5h7.6a3.2 3.2 0 0 0 .4-6.38 4.9 4.9 0 0 0-9.36-1.4A3.8 3.8 0 0 0 10.2 17.5Zm-3.1 0h1.4v-6.9a4.4 4.4 0 0 0-1.4.48v6.42Zm-2.4 0h1.3v-5.7a3.2 3.2 0 0 0-1.3.95v4.75Zm-2.3 0h1.2v-3.8a3 3 0 0 0-1.2 1.7v2.1Z" fill="#FF5500"/></svg>',
+  },
+};
+
+function inferTrackSource(track) {
+  const raw = String(track?.source || "").trim().toLowerCase();
+  if (raw && PLATFORM_ICONS[raw]) return raw;
+  const url = String(track?.webpage_url || "");
+  if (!url) return null;
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    if (host === "soundcloud.com" || host.endsWith(".soundcloud.com") || host === "snd.sc") {
+      return "soundcloud";
+    }
+    if (host === "music.youtube.com") {
+      return "ytmusic";
+    }
+    if (host === "youtube.com" || host.endsWith(".youtube.com") || host === "youtu.be") {
+      return "youtube";
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function applyPlatformIcon(el, source) {
+  const meta = source ? PLATFORM_ICONS[source] : null;
+  if (!meta) {
+    el.classList.add("hidden");
+    el.removeAttribute("title");
+    el.removeAttribute("aria-label");
+    el.replaceChildren();
+    return false;
+  }
+  el.classList.remove("hidden");
+  el.title = meta.label;
+  el.setAttribute("aria-label", meta.label);
+  el.innerHTML = meta.svg;
+  return true;
+}
+
+function createPlatformIcon(source) {
+  const meta = source ? PLATFORM_ICONS[source] : null;
+  if (!meta) return null;
+  const span = document.createElement("span");
+  span.className = "platform-icon";
+  applyPlatformIcon(span, source);
+  return span;
+}
+
 function renderPlayer() {
   const player = state.player;
   if (!player) return;
@@ -190,10 +253,12 @@ function renderPlayer() {
   if (!track) {
     els.nowPlayingEmpty.classList.remove("hidden");
     els.nowPlayingBody.classList.add("hidden");
+    applyPlatformIcon(els.npPlatform, null);
     state.localElapsed = 0;
   } else {
     els.nowPlayingEmpty.classList.add("hidden");
     els.nowPlayingBody.classList.remove("hidden");
+    applyPlatformIcon(els.npPlatform, inferTrackSource(track));
     els.npTitle.textContent = track.title;
     if (isSafeHttpUrl(track.webpage_url)) {
       els.npTitle.href = track.webpage_url;
@@ -279,6 +344,13 @@ function renderQueue() {
     const info = document.createElement("div");
     info.className = "track-info";
 
+    const titleRow = document.createElement("div");
+    titleRow.className = "track-title-row";
+    const platformIcon = createPlatformIcon(inferTrackSource(track));
+    if (platformIcon) {
+      titleRow.appendChild(platformIcon);
+    }
+
     const titleLink = document.createElement("a");
     titleLink.className = "track-title";
     titleLink.textContent = `${index + 1}. ${track.title}`;
@@ -287,7 +359,8 @@ function renderQueue() {
       titleLink.target = "_blank";
       titleLink.rel = "noopener noreferrer";
     }
-    info.appendChild(titleLink);
+    titleRow.appendChild(titleLink);
+    info.appendChild(titleRow);
 
     const sub = document.createElement("div");
     sub.className = "track-sub";

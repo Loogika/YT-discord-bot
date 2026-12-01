@@ -128,6 +128,7 @@ class YTMusicService:
             "channel_id": artist_id,
             "channel_url": channel_url,
             "thumbnail_url": thumbnail_url,
+            "source": "ytmusic",
         }
 
     @staticmethod

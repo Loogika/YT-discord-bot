@@ -1,6 +1,30 @@
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import urlparse
 from uuid import uuid4
+
+
+_SOUNDCLOUD_HOSTS = frozenset(
+    {"soundcloud.com", "m.soundcloud.com", "on.soundcloud.com", "snd.sc"}
+)
+_YOUTUBE_HOSTS = frozenset(
+    {"youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"}
+)
+
+
+def infer_track_source(url: str | None) -> str | None:
+    if not url:
+        return None
+    host = (urlparse(url.strip()).hostname or "").lower()
+    if not host:
+        return None
+    if host in _SOUNDCLOUD_HOSTS or host.endswith(".soundcloud.com"):
+        return "soundcloud"
+    if host == "music.youtube.com":
+        return "ytmusic"
+    if host in _YOUTUBE_HOSTS or host.endswith(".youtube.com"):
+        return "youtube"
+    return None
 
 
 @dataclass(frozen=True)
@@ -18,6 +42,7 @@ class Track:
     artist: str | None = None
     artist_id: str | None = None
     is_preview: bool = False
+    source: str | None = None
     queue_id: str = field(default_factory=lambda: uuid4().hex)
 
     def to_dict(self) -> dict[str, Any]:
@@ -36,6 +61,7 @@ class Track:
             "artist": self.artist,
             "artist_id": self.artist_id,
             "is_preview": self.is_preview,
+            "source": self.source or infer_track_source(self.webpage_url),
         }
 
 

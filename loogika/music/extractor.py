@@ -14,7 +14,7 @@ from loogika.config import (
     YTDL_STREAM_OPTIONS,
     YTDL_STREAM_OPUS_OPTIONS,
 )
-from loogika.music.models import Stream, Track
+from loogika.music.models import Stream, Track, infer_track_source
 
 
 logger = logging.getLogger(__name__)
@@ -127,6 +127,7 @@ class TrackExtractor:
                     artist=t.artist,
                     artist_id=t.artist_id,
                     is_preview=t.is_preview,
+                    source=t.source,
                 )
                 for t in cached_tracks
             )
@@ -256,6 +257,7 @@ class TrackExtractor:
                     artist=t.artist,
                     artist_id=t.artist_id,
                     is_preview=t.is_preview,
+                    source=t.source,
                 )
                 for t in cached_tracks
             ]
@@ -309,6 +311,27 @@ class TrackExtractor:
         self._soundcloud_albums_cache[target_url] = albums
         return artist_name, tracks, albums
 
+    async def _fetch_soundcloud_album_thumbnail(self, set_url: str) -> str | None:
+        options = {
+            **YTDL_SOUNDCLOUD_SEARCH_OPTIONS,
+            "extract_flat": False,
+            "ignoreerrors": True,
+            "playlistend": 1,
+        }
+        try:
+            data = await asyncio.to_thread(self._extract_collection, set_url, options)
+        except Exception:
+            return None
+        thumb = self._extract_thumbnail_url(data, set_url)
+        if thumb:
+            return thumb
+        for entry in data.get("entries") or []:
+            if isinstance(entry, dict):
+                thumb = self._extract_thumbnail_url(entry, entry.get("webpage_url") or set_url)
+                if thumb:
+                    return thumb
+        return None
+
     async def _fetch_soundcloud_albums(self, channel_url: str, limit: int = 20) -> list[dict[str, Any]]:
         parsed = urlparse(channel_url.strip())
         base_path = parsed.path.rstrip("/")
@@ -326,6 +349,7 @@ class TrackExtractor:
         import base64
 
         albums: list[dict[str, Any]] = []
+        missing_thumb_indices: list[tuple[int, str]] = []
         for entry in data.get("entries") or []:
             if not isinstance(entry, dict):
                 continue
@@ -333,15 +357,30 @@ class TrackExtractor:
             if not isinstance(set_url, str) or not set_url:
                 continue
             encoded = base64.urlsafe_b64encode(set_url.encode("utf-8")).decode("ascii").rstrip("=")
+            thumb = self._extract_thumbnail_url(entry, set_url)
+            if thumb is None:
+                missing_thumb_indices.append((len(albums), set_url))
             albums.append(
                 {
                     "browse_id": f"scset_{encoded}",
                     "title": str(entry.get("title") or "Album"),
                     "year": None,
-                    "thumbnail_url": self._extract_thumbnail_url(entry, set_url),
+                    "thumbnail_url": thumb,
                     "type": "album",
                 }
             )
+
+        if missing_thumb_indices:
+            sem = asyncio.Semaphore(4)
+
+            async def _fill_thumb(idx: int, url: str) -> None:
+                async with sem:
+                    thumb = await self._fetch_soundcloud_album_thumbnail(url)
+                    if thumb:
+                        albums[idx]["thumbnail_url"] = thumb
+
+            await asyncio.gather(*(_fill_thumb(idx, url) for idx, url in missing_thumb_indices))
+
         return albums
 
     async def fetch_soundcloud_album(
@@ -375,6 +414,8 @@ class TrackExtractor:
         ]
         if not tracks:
             raise RuntimeError("No playable tracks in this SoundCloud album (may be DRM protected).")
+        if not album_thumb:
+            album_thumb = next((t["thumbnail_url"] for t in tracks if t.get("thumbnail_url")), None)
         return {
             "browse_id": album_url,
             "title": album_title,
@@ -637,4 +678,5 @@ class TrackExtractor:
             channel_id=data.get("channel_id"),
             artist=artist,
             is_preview=_is_soundcloud_preview(data) if is_soundcloud else False,
+            source="soundcloud" if is_soundcloud else infer_track_source(webpage_url),
         )

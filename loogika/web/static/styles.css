@@ -194,12 +194,36 @@ body {
   gap: 0.25rem;
 }
 
+.np-title-row,
+.track-title-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.platform-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+.platform-icon svg {
+  width: 16px;
+  height: 16px;
+  display: block;
+}
+
 .np-title {
   color: var(--text);
   font-weight: 600;
   font-size: 1.05rem;
   text-decoration: none;
   overflow-wrap: anywhere;
+  min-width: 0;
 }
 
 .np-title:hover {
@@ -365,6 +389,8 @@ body {
   font-weight: 500;
   text-decoration: none;
   display: block;
+  min-width: 0;
+  flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

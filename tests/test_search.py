@@ -226,6 +226,7 @@ class TrackSearchTests(unittest.IsolatedAsyncioTestCase):
                     "id": "999",
                     "title": "SC Album",
                     "url": "https://soundcloud.com/artist/sets/sc-album",
+                    "thumbnail": "https://i1.sndcdn.com/album.jpg",
                 }
             ]
         }
@@ -254,7 +255,94 @@ class TrackSearchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(tracks2[0].requested_by, "bob")
         self.assertEqual(len(albums1), 1)
         self.assertTrue(albums1[0]["browse_id"].startswith("scset_"))
+        self.assertEqual(albums1[0]["thumbnail_url"], "https://i1.sndcdn.com/album.jpg")
         self.assertEqual(albums1, albums2)
+
+    async def test_fetch_soundcloud_artist_fetches_missing_album_thumbnails(self) -> None:
+        extractor = TrackExtractor()
+        tracks_result = {
+            "uploader": "SC Artist",
+            "uploader_url": "https://soundcloud.com/artist",
+            "entries": [
+                {
+                    "_type": "url",
+                    "id": "111",
+                    "title": "SC Song",
+                    "webpage_url": "https://soundcloud.com/artist/song",
+                    "duration": 150,
+                }
+            ],
+        }
+        albums_result = {
+            "entries": [
+                {
+                    "id": "999",
+                    "title": "SC Album",
+                    "url": "https://soundcloud.com/artist/sets/sc-album",
+                }
+            ]
+        }
+        album_preview_result = {
+            "entries": [
+                {
+                    "id": "111",
+                    "title": "Track 1",
+                    "webpage_url": "https://soundcloud.com/artist/track-1",
+                    "thumbnails": [{"url": "https://i1.sndcdn.com/set-cover.jpg"}],
+                }
+            ]
+        }
+
+        with patch.object(
+            TrackExtractor,
+            "_extract_collection",
+            side_effect=[tracks_result, albums_result, album_preview_result],
+        ) as extract:
+            _name, _tracks, albums = await extractor.fetch_soundcloud_artist(
+                "https://soundcloud.com/artist",
+                "alice",
+            )
+
+        self.assertEqual(extract.call_count, 3)
+        self.assertEqual(extract.call_args_list[2].args[0], "https://soundcloud.com/artist/sets/sc-album")
+        self.assertEqual(albums[0]["thumbnail_url"], "https://i1.sndcdn.com/set-cover.jpg")
+
+    async def test_fetch_soundcloud_album_falls_back_to_first_track_thumbnail(self) -> None:
+        extractor = TrackExtractor()
+        album_data = {
+            "title": "SC Album",
+            "uploader": "SC Artist",
+            "entries": [
+                {
+                    "_type": "url",
+                    "id": "111",
+                    "title": "Track 1",
+                    "webpage_url": "https://soundcloud.com/artist/track-1",
+                    "thumbnail": "https://i1.sndcdn.com/track-cover.jpg",
+                }
+            ],
+        }
+        with patch.object(TrackExtractor, "_extract_collection", return_value=album_data):
+            album = await extractor.fetch_soundcloud_album(
+                "https://soundcloud.com/artist/sets/sc-album",
+                "alice",
+            )
+
+        self.assertEqual(album["thumbnail_url"], "https://i1.sndcdn.com/track-cover.jpg")
+        self.assertEqual(album["tracks"][0]["source"], "soundcloud")
+
+    def test_track_source_inferred_in_to_dict(self) -> None:
+        sc = Track(title="SC", webpage_url="https://soundcloud.com/a/b", requested_by="u")
+        yt = Track(title="YT", webpage_url="https://www.youtube.com/watch?v=1", requested_by="u")
+        ytm = Track(
+            title="YTM",
+            webpage_url="https://www.youtube.com/watch?v=1",
+            requested_by="u",
+            source="ytmusic",
+        )
+        self.assertEqual(sc.to_dict()["source"], "soundcloud")
+        self.assertEqual(yt.to_dict()["source"], "youtube")
+        self.assertEqual(ytm.to_dict()["source"], "ytmusic")
 
 
 if __name__ == "__main__":

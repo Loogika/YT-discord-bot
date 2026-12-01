@@ -464,6 +464,7 @@ class WebServerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sc_data["artists"], [])
         self.assertEqual(sc_data["results"][0]["title"], "SC lofi")
         self.assertTrue(sc_data["results"][0]["is_preview"])
+        self.assertEqual(sc_data["results"][0]["source"], "soundcloud")
 
         resp_artist = await self.client.get(
             "/api/artist?channel_url=https://soundcloud.com/sc-artist",
