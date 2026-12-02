@@ -138,7 +138,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum(count_over_time({compose_service=\"bot\", event=~\"playback\\.(ffmpeg\\.error|failed|startup\\.timeout)\"} [5m]))",
+          "expr": "sum(count_over_time({compose_service=\"bot\", event=~`playback\\.(ffmpeg\\.error|failed|startup\\.timeout)`} [5m]))",
           "queryType": "instant",
           "refId": "A"
         }
@@ -221,7 +221,7 @@
         "type": "loki",
         "uid": "loki"
       },
-      "description": "95-й процентиль времени от начала резолва стрима до первого аудиофрейма (duration_ms события playback.startup.completed) за выбранный период.",
+      "description": "95-й процентиль времени от начала резолва стрима до первого аудиофрейма (duration_ms события playback.startup.completed), усреднённый по потокам (opus / m4a / soundcloud) за выбранный период.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -278,7 +278,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "quantile_over_time(0.95, {compose_service=\"bot\", event=\"playback.startup.completed\"} | json | __error__ = \"\" | unwrap duration_ms [$__range])",
+          "expr": "avg(quantile_over_time(0.95, {compose_service=\"bot\", event=\"playback.startup.completed\"} | json | __error__ = \"\" | unwrap duration_ms [$__range]))",
           "queryType": "instant",
           "refId": "A"
         }
@@ -380,7 +380,7 @@
         "type": "loki",
         "uid": "loki"
       },
-      "description": "Скользящие p50 и p95 времени до первого звука (окно 30 минут). Резкий рост — проблемы с YouTube или сетью; ступенька вверх — смена стратегии на m4a.",
+      "description": "Скользящие p50 и p95 времени до первого звука (окно 30 минут), усреднённые по потокам. Резкий рост — проблемы с YouTube или сетью; ступенька вверх — смена стратегии на m4a.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -455,7 +455,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "quantile_over_time(0.50, {compose_service=\"bot\", event=\"playback.startup.completed\"} | json | __error__ = \"\" | unwrap duration_ms [30m])",
+          "expr": "avg(quantile_over_time(0.50, {compose_service=\"bot\", event=\"playback.startup.completed\"} | json | __error__ = \"\" | unwrap duration_ms [30m]))",
           "legendFormat": "p50",
           "queryType": "range",
           "refId": "A"
@@ -465,7 +465,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "quantile_over_time(0.95, {compose_service=\"bot\", event=\"playback.startup.completed\"} | json | __error__ = \"\" | unwrap duration_ms [30m])",
+          "expr": "avg(quantile_over_time(0.95, {compose_service=\"bot\", event=\"playback.startup.completed\"} | json | __error__ = \"\" | unwrap duration_ms [30m]))",
           "legendFormat": "p95",
           "queryType": "range",
           "refId": "B"
