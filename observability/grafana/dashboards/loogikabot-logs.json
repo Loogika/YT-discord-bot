@@ -11,7 +11,7 @@
         "type": "loki",
         "uid": "loki"
       },
-      "description": "Записи уровня ERROR и CRITICAL за последние 5 минут. Считаются все ошибки, включая шум от yt-dlp — разбивка по логгерам есть на графике ниже.",
+      "description": "Записи уровня ERROR и CRITICAL за последний час. Разбивка по логгерам — на графике ниже.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -29,11 +29,11 @@
               },
               {
                 "color": "yellow",
-                "value": 1
+                "value": 5
               },
               {
                 "color": "red",
-                "value": 10
+                "value": 30
               }
             ]
           },
@@ -68,12 +68,12 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum(count_over_time({compose_service=\"bot\", level=~\"ERROR|CRITICAL\"} [5m]))",
+          "expr": "sum(count_over_time({compose_service=\"bot\", level=~\"ERROR|CRITICAL\"} [1h]))",
           "queryType": "instant",
           "refId": "A"
         }
       ],
-      "title": "Ошибки (5 мин)",
+      "title": "Ошибки (за час)",
       "type": "stat"
     },
     {
@@ -81,7 +81,7 @@
         "type": "loki",
         "uid": "loki"
       },
-      "description": "Сбои именно воспроизведения: ошибка ffmpeg (z4), провал старта и таймаут первого аудиофрейма. Это те ошибки, из-за которых музыка не играет.",
+      "description": "Сбои воспроизведения за последний час: ошибка ffmpeg (z4), провал старта, таймаут первого аудиофрейма.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -99,11 +99,11 @@
               },
               {
                 "color": "yellow",
-                "value": 1
+                "value": 3
               },
               {
                 "color": "red",
-                "value": 5
+                "value": 15
               }
             ]
           },
@@ -138,12 +138,12 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum(count_over_time({compose_service=\"bot\", event=~`playback\\.(ffmpeg\\.error|failed|startup\\.timeout)`} [5m]))",
+          "expr": "sum(count_over_time({compose_service=\"bot\", event=~`playback\\.(ffmpeg\\.error|failed|startup\\.timeout)`} [1h]))",
           "queryType": "instant",
           "refId": "A"
         }
       ],
-      "title": "Сбои воспроизведения (5 мин)",
+      "title": "Сбои воспроизведения (за час)",
       "type": "stat"
     },
     {
@@ -208,12 +208,12 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "100 * sum(count_over_time({compose_service=\"bot\", event=\"playback.startup.completed\", stream_strategy=\"m4a\"} [$__range]))\n/\nsum(count_over_time({compose_service=\"bot\", event=\"playback.startup.completed\"} [$__range]))",
+          "expr": "100 * sum(count_over_time({compose_service=\"bot\", event=\"playback.startup.completed\", stream_strategy=\"m4a\"} [1h]))\n/\nsum(count_over_time({compose_service=\"bot\", event=\"playback.startup.completed\"} [1h]))",
           "queryType": "instant",
           "refId": "A"
         }
       ],
-      "title": "Доля m4a-fallback",
+      "title": "Доля m4a-fallback (за час)",
       "type": "stat"
     },
     {
@@ -221,7 +221,7 @@
         "type": "loki",
         "uid": "loki"
       },
-      "description": "Среднее время от начала резолва стрима до первого аудиофрейма (duration_ms события playback.startup.completed), усреднённое по потокам, за выбранный период.",
+      "description": "Среднее время от начала резолва стрима до первого аудиофрейма за последний час.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -278,12 +278,12 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "avg(avg_over_time({compose_service=\"bot\", event=\"playback.startup.completed\"} | json | __error__ = \"\" | unwrap duration_ms [$__range]))",
+          "expr": "sum(sum_over_time({compose_service=\"bot\", event=\"playback.startup.completed\"} | json | __error__ = \"\" | unwrap duration_ms [1h])) / sum(count_over_time({compose_service=\"bot\", event=\"playback.startup.completed\"} [1h]))",
           "queryType": "instant",
           "refId": "A"
         }
       ],
-      "title": "Время до первого звука (среднее)",
+      "title": "Время до первого звука (среднее за час)",
       "type": "stat"
     },
     {
@@ -291,7 +291,7 @@
         "type": "loki",
         "uid": "loki"
       },
-      "description": "Ошибки в минуту в разбивке по логгеру. yt-dlp вынесен отдельной полосой — его ошибки чаще всего ожидаемые (403 и переход на резервный клиент).",
+      "description": "Ошибок в час в разбивке по логгеру. yt-dlp вынесен отдельной полосой — его ошибки чаще всего ожидаемые.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -366,13 +366,13 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (logger) (count_over_time({compose_service=\"bot\", level=~\"ERROR|CRITICAL\"} [5m]))",
+          "expr": "sum by (logger) (rate({compose_service=\"bot\", level=~\"ERROR|CRITICAL\"} [5m])) * 3600",
           "legendFormat": "{{logger}}",
           "queryType": "range",
           "refId": "A"
         }
       ],
-      "title": "Ошибки по логгерам",
+      "title": "Ошибки по логгерам (в час)",
       "type": "timeseries"
     },
     {
@@ -380,7 +380,7 @@
         "type": "loki",
         "uid": "loki"
       },
-      "description": "Среднее и худший старт за скользящие 10 минут (усреднение по потокам opus / m4a / soundcloud). Нижняя линия — обычная задержка, верхняя — худшие случаи: когда она подскакивает, значит отдельные старты шли через резервный m4a или тормозил YouTube.",
+      "description": "За скользящий час: среднее время до первого звука и p70 — порог, ниже которого укладываются 70% стартов (то есть верхние 30% — самые медленные). Перцентиль не съезжает от единичных выбросов, в отличие от максимума.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -455,8 +455,8 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "avg(avg_over_time({compose_service=\"bot\", event=\"playback.startup.completed\"} | json | __error__ = \"\" | unwrap duration_ms [10m]))",
-          "legendFormat": "среднее (10 мин)",
+          "expr": "sum(sum_over_time({compose_service=\"bot\", event=\"playback.startup.completed\"} | json | __error__ = \"\" | unwrap duration_ms [1h])) / sum(count_over_time({compose_service=\"bot\", event=\"playback.startup.completed\"} [1h]))",
+          "legendFormat": "среднее (час)",
           "queryType": "range",
           "refId": "A"
         },
@@ -465,8 +465,8 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "max(max_over_time({compose_service=\"bot\", event=\"playback.startup.completed\"} | json | __error__ = \"\" | unwrap duration_ms [10m]))",
-          "legendFormat": "худший старт (10 мин)",
+          "expr": "avg(quantile_over_time(0.70, {compose_service=\"bot\", event=\"playback.startup.completed\"} | json | __error__ = \"\" | unwrap duration_ms [1h]))",
+          "legendFormat": "p70 (худшие 30%, час)",
           "queryType": "range",
           "refId": "B"
         }
@@ -479,7 +479,7 @@
         "type": "loki",
         "uid": "loki"
       },
-      "description": "Сколько раз в минуту реально стартовал трек и сколько раз вызывалась /play. Это скорость (событий в минуту), а не накопительный счётчик — линия ходит вверх-вниз.",
+      "description": "Сколько раз в час реально стартовал трек и сколько раз вызывалась /play. Это скорость (событий в час), а не накопительный счётчик.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -554,8 +554,8 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum(rate({compose_service=\"bot\", event=\"playback.started\"} [5m])) * 60",
-          "legendFormat": "стартов трека/мин",
+          "expr": "sum(rate({compose_service=\"bot\", event=\"playback.started\"} [5m])) * 3600",
+          "legendFormat": "стартов трека/час",
           "queryType": "range",
           "refId": "A"
         },
@@ -564,13 +564,13 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum(rate({compose_service=\"bot\", event=\"command.play.received\"} [5m])) * 60",
-          "legendFormat": "/play команд/мин",
+          "expr": "sum(rate({compose_service=\"bot\", event=\"command.play.received\"} [5m])) * 3600",
+          "legendFormat": "/play команд/час",
           "queryType": "range",
           "refId": "B"
         }
       ],
-      "title": "Активность (событий в минуту)",
+      "title": "Активность (событий в час)",
       "type": "timeseries"
     },
     {
@@ -578,7 +578,7 @@
         "type": "loki",
         "uid": "loki"
       },
-      "description": "Стартов в минуту в разбивке по стратегии: opus, m4a (резерв для YouTube) или soundcloud.",
+      "description": "Стартов в час в разбивке по стратегии: opus, m4a (резерв для YouTube) или soundcloud.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -653,13 +653,13 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (stream_strategy) (rate({compose_service=\"bot\", event=\"playback.startup.completed\"} [5m])) * 60",
+          "expr": "sum by (stream_strategy) (rate({compose_service=\"bot\", event=\"playback.startup.completed\"} [5m])) * 3600",
           "legendFormat": "{{stream_strategy}}",
           "queryType": "range",
           "refId": "A"
         }
       ],
-      "title": "Стратегии стрима (стартов в минуту)",
+      "title": "Стратегии стрима (стартов в час)",
       "type": "timeseries"
     },
     {
@@ -716,5 +716,5 @@
   "timezone": "browser",
   "title": "LoogikaBot — логи и воспроизведение",
   "uid": "loogikabot-logs",
-  "version": 3
+  "version": 4
 }
