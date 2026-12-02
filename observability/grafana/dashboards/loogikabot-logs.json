@@ -221,7 +221,7 @@
         "type": "loki",
         "uid": "loki"
       },
-      "description": "95-й процентиль времени от начала резолва стрима до первого аудиофрейма (duration_ms события playback.startup.completed), усреднённый по потокам (opus / m4a / soundcloud) за выбранный период.",
+      "description": "Среднее время от начала резолва стрима до первого аудиофрейма (duration_ms события playback.startup.completed), усреднённое по потокам, за выбранный период.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -239,11 +239,11 @@
               },
               {
                 "color": "yellow",
-                "value": 3000
+                "value": 2000
               },
               {
                 "color": "red",
-                "value": 6000
+                "value": 4000
               }
             ]
           },
@@ -278,12 +278,12 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "avg(quantile_over_time(0.95, {compose_service=\"bot\", event=\"playback.startup.completed\"} | json | __error__ = \"\" | unwrap duration_ms [$__range]))",
+          "expr": "avg(avg_over_time({compose_service=\"bot\", event=\"playback.startup.completed\"} | json | __error__ = \"\" | unwrap duration_ms [$__range]))",
           "queryType": "instant",
           "refId": "A"
         }
       ],
-      "title": "Время до первого звука (p95)",
+      "title": "Время до первого звука (среднее)",
       "type": "stat"
     },
     {
@@ -380,7 +380,7 @@
         "type": "loki",
         "uid": "loki"
       },
-      "description": "Скользящие p50 и p95 времени до первого звука (окно 30 минут), усреднённые по потокам. Резкий рост — проблемы с YouTube или сетью; ступенька вверх — смена стратегии на m4a.",
+      "description": "Среднее и худший старт за скользящие 10 минут (усреднение по потокам opus / m4a / soundcloud). Нижняя линия — обычная задержка, верхняя — худшие случаи: когда она подскакивает, значит отдельные старты шли через резервный m4a или тормозил YouTube.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -407,7 +407,7 @@
               "type": "linear"
             },
             "showPoints": "never",
-            "spanNulls": false,
+            "spanNulls": true,
             "stacking": {
               "group": "A",
               "mode": "none"
@@ -455,8 +455,8 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "avg(quantile_over_time(0.50, {compose_service=\"bot\", event=\"playback.startup.completed\"} | json | __error__ = \"\" | unwrap duration_ms [30m]))",
-          "legendFormat": "p50",
+          "expr": "avg(avg_over_time({compose_service=\"bot\", event=\"playback.startup.completed\"} | json | __error__ = \"\" | unwrap duration_ms [10m]))",
+          "legendFormat": "среднее (10 мин)",
           "queryType": "range",
           "refId": "A"
         },
@@ -465,8 +465,8 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "avg(quantile_over_time(0.95, {compose_service=\"bot\", event=\"playback.startup.completed\"} | json | __error__ = \"\" | unwrap duration_ms [30m]))",
-          "legendFormat": "p95",
+          "expr": "max(max_over_time({compose_service=\"bot\", event=\"playback.startup.completed\"} | json | __error__ = \"\" | unwrap duration_ms [10m]))",
+          "legendFormat": "худший старт (10 мин)",
           "queryType": "range",
           "refId": "B"
         }
@@ -479,7 +479,7 @@
         "type": "loki",
         "uid": "loki"
       },
-      "description": "Сколько треков стартовало и сколько раз вызывалась команда /play. Помогает понять, что всплеск ошибок не связан с всплеском использования.",
+      "description": "Сколько раз в минуту реально стартовал трек и сколько раз вызывалась /play. Это скорость (событий в минуту), а не накопительный счётчик — линия ходит вверх-вниз.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -506,7 +506,7 @@
               "type": "linear"
             },
             "showPoints": "never",
-            "spanNulls": false,
+            "spanNulls": true,
             "stacking": {
               "group": "A",
               "mode": "none"
@@ -554,8 +554,8 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum(count_over_time({compose_service=\"bot\", event=\"playback.started\"} [5m]))",
-          "legendFormat": "стартов трека",
+          "expr": "sum(rate({compose_service=\"bot\", event=\"playback.started\"} [5m])) * 60",
+          "legendFormat": "стартов трека/мин",
           "queryType": "range",
           "refId": "A"
         },
@@ -564,13 +564,13 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum(count_over_time({compose_service=\"bot\", event=\"command.play.received\"} [5m]))",
-          "legendFormat": "/play",
+          "expr": "sum(rate({compose_service=\"bot\", event=\"command.play.received\"} [5m])) * 60",
+          "legendFormat": "/play команд/мин",
           "queryType": "range",
           "refId": "B"
         }
       ],
-      "title": "Активность",
+      "title": "Активность (событий в минуту)",
       "type": "timeseries"
     },
     {
@@ -578,7 +578,7 @@
         "type": "loki",
         "uid": "loki"
       },
-      "description": "Какой стратегией реально стартовал трек: opus, m4a (резерв для YouTube) или soundcloud.",
+      "description": "Стартов в минуту в разбивке по стратегии: opus, m4a (резерв для YouTube) или soundcloud.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -605,7 +605,7 @@
               "type": "linear"
             },
             "showPoints": "never",
-            "spanNulls": false,
+            "spanNulls": true,
             "stacking": {
               "group": "A",
               "mode": "normal"
@@ -653,13 +653,13 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (stream_strategy) (count_over_time({compose_service=\"bot\", event=\"playback.startup.completed\"} [5m]))",
+          "expr": "sum by (stream_strategy) (rate({compose_service=\"bot\", event=\"playback.startup.completed\"} [5m])) * 60",
           "legendFormat": "{{stream_strategy}}",
           "queryType": "range",
           "refId": "A"
         }
       ],
-      "title": "Стратегии стрима",
+      "title": "Стратегии стрима (стартов в минуту)",
       "type": "timeseries"
     },
     {
@@ -716,5 +716,5 @@
   "timezone": "browser",
   "title": "LoogikaBot — логи и воспроизведение",
   "uid": "loogikabot-logs",
-  "version": 2
+  "version": 3
 }
