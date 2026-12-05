@@ -20,6 +20,7 @@ logger = logging.getLogger(__name__)
 PLAYBACK_STARTUP_TIMEOUT_SECONDS = 10
 PLAYBACK_ATTEMPTS = 2
 PLAYBACK_MIDSTREAM_RETRIES = 2
+STATE_HEARTBEAT_SECONDS = 60
 FRAME_DURATION_SECONDS = 0.02
 PREMATURE_EOF_TOLERANCE_SECONDS = 5.0
 MIN_DURATION_FOR_EOF_RETRY_SECONDS = 10
@@ -116,6 +117,7 @@ class GuildPlayer:
         self._voice_client: discord.VoiceClient | None = None
         self._queue_ready = asyncio.Event()
         self._worker_task: asyncio.Task[None] | None = None
+        self._heartbeat_task: asyncio.Task[None] | None = None
         self._cancel_current = False
         self._active_source: discord.AudioSource | None = None
         self._playback_finished: asyncio.Event | None = None
@@ -386,6 +388,14 @@ class GuildPlayer:
                 pass
             self._worker_task = None
 
+        if self._heartbeat_task:
+            self._heartbeat_task.cancel()
+            try:
+                await self._heartbeat_task
+            except asyncio.CancelledError:
+                pass
+            self._heartbeat_task = None
+
         if self._voice_client:
             if disconnect_voice and self._voice_client.is_connected():
                 await self._voice_client.disconnect(force=True)
@@ -407,6 +417,8 @@ class GuildPlayer:
                 self._playback_worker(),
                 name=f"music-player-{self.guild_id}",
             )
+        if self._heartbeat_task is None or self._heartbeat_task.done():
+            self._heartbeat_task = asyncio.create_task(self._heartbeat())
 
     async def _playback_worker(self) -> None:
         while True:
@@ -452,6 +464,19 @@ class GuildPlayer:
                         await self._emit_track_finished(track, was_skipped)
 
             self._queue_ready.clear()
+
+    async def _heartbeat(self) -> None:
+        while True:
+            await asyncio.sleep(STATE_HEARTBEAT_SECONDS)
+            logger.info(
+                "Player state heartbeat",
+                extra={
+                    "event": "playback.state",
+                    "guild_id": self.guild_id,
+                    "status": self.get_state().get("status", "idle"),
+                    "queue_size": len(self._queue),
+                },
+            )
 
     async def _play(self, track: Track) -> None:
         seek_seconds = 0.0

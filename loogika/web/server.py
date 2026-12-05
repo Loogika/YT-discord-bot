@@ -290,6 +290,7 @@ class WebServer:
         try:
             if source == "ytmusic":
                 data = await self.ytmusic.search_music(query=query)
+                self._log_search_completed(user.user_id, source, len(data["tracks"]))
                 return web.json_response(
                     {
                         "source": "ytmusic",
@@ -303,6 +304,7 @@ class WebServer:
                     requested_by=user.display_name,
                     requested_by_id=user.user_id,
                 )
+                self._log_search_completed(user.user_id, source, len(tracks))
                 return web.json_response(
                     {
                         "source": "soundcloud",
@@ -322,12 +324,25 @@ class WebServer:
             )
             return error_response(400, "search_failed", f"Could not search tracks: {exc}")
 
+        self._log_search_completed(user.user_id, source, len(tracks))
         return web.json_response(
             {
                 "source": "youtube",
                 "results": [track.to_dict() for track in tracks],
                 "artists": [],
             }
+        )
+
+    @staticmethod
+    def _log_search_completed(user_id: str, source: str, result_count: int) -> None:
+        logger.info(
+            "Web search completed",
+            extra={
+                "event": "web.search.completed",
+                "user_id": user_id,
+                "source": source,
+                "results": result_count,
+            },
         )
 
     async def handle_channel(self, request: web.Request) -> web.Response:

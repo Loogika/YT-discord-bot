@@ -2,7 +2,7 @@
   "annotations": {
     "list": []
   },
-  "description": "Ошибки, время до первого звука и активность бота. Все данные берутся из JSON-логов в Loki через Alloy.",
+  "description": "Ошибки, воспроизведение, активность бота и веб-интерфейса. Все данные — из JSON-логов в Loki через Alloy. Новые метрики (status, queue_size, web.search.completed) появляются после перезапуска бота.",
   "editable": true,
   "graphTooltip": 1,
   "panels": [
@@ -11,7 +11,7 @@
         "type": "loki",
         "uid": "loki"
       },
-      "description": "Записи уровня ERROR и CRITICAL за последний час. Разбивка по логгерам — на графике ниже.",
+      "description": "Записи уровня ERROR и CRITICAL за последний час.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -43,7 +43,7 @@
       },
       "gridPos": {
         "h": 5,
-        "w": 6,
+        "w": 4,
         "x": 0,
         "y": 0
       },
@@ -113,8 +113,8 @@
       },
       "gridPos": {
         "h": 5,
-        "w": 6,
-        "x": 6,
+        "w": 4,
+        "x": 4,
         "y": 0
       },
       "id": 2,
@@ -183,8 +183,8 @@
       },
       "gridPos": {
         "h": 5,
-        "w": 6,
-        "x": 12,
+        "w": 4,
+        "x": 8,
         "y": 0
       },
       "id": 3,
@@ -253,8 +253,8 @@
       },
       "gridPos": {
         "h": 5,
-        "w": 6,
-        "x": 18,
+        "w": 4,
+        "x": 12,
         "y": 0
       },
       "id": 4,
@@ -283,7 +283,147 @@
           "refId": "A"
         }
       ],
-      "title": "Время до первого звука (среднее за час)",
+      "title": "До первого звука: среднее (час)",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "description": "p95 времени до первого звука за последний час — время, быстрее которого стартует 95% треков.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "decimals": 0,
+          "mappings": [],
+          "noValue": "0",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 3000
+              },
+              {
+                "color": "red",
+                "value": 6000
+              }
+            ]
+          },
+          "unit": "ms"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 4,
+        "x": 16,
+        "y": 0
+      },
+      "id": 5,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "avg(quantile_over_time(0.95, {compose_service=\"bot\", event=\"playback.startup.completed\"} | json | __error__ = \"\" | unwrap duration_ms [1h]))",
+          "queryType": "instant",
+          "refId": "A"
+        }
+      ],
+      "title": "До первого звука: p95 (час)",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "description": "Сколько серверов сейчас активно: играет, пауза или грузит трек (по heartbeat-логам каждые 60 секунд).",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "decimals": 0,
+          "mappings": [],
+          "noValue": "0",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 10
+              },
+              {
+                "color": "red",
+                "value": 20
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 4,
+        "x": 20,
+        "y": 0
+      },
+      "id": 6,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum(count_over_time({compose_service=\"bot\", event=\"playback.state\", status=~\"playing|paused|loading\"} [60s]))",
+          "queryType": "instant",
+          "refId": "A"
+        }
+      ],
+      "title": "Играет сейчас (серверы)",
       "type": "stat"
     },
     {
@@ -347,7 +487,7 @@
         "x": 0,
         "y": 5
       },
-      "id": 5,
+      "id": 7,
       "options": {
         "legend": {
           "calcs": [],
@@ -380,7 +520,205 @@
         "type": "loki",
         "uid": "loki"
       },
-      "description": "За скользящий час: среднее время до первого звука и p70 — порог, ниже которого укладываются 70% стартов (то есть верхние 30% — самые медленные). Перцентиль не съезжает от единичных выбросов, в отличие от максимума.",
+      "description": "Причины сбоев воспроизведения в час: ffmpeg z4, таймауты старта, провалы трека, ретраи, сломанные колбэки.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "bars",
+            "fillOpacity": 70,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "normal"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 5
+      },
+      "id": 8,
+      "options": {
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (event) (rate({compose_service=\"bot\", event=~\"playback[.](ffmpeg[.]error|startup[.]timeout|failed|startup[.]retry|midstream[.]retry|now_playing[.]send_failed|callback[.])\"} [5m])) * 3600",
+          "legendFormat": "{{event}}",
+          "queryType": "range",
+          "refId": "A"
+        }
+      ],
+      "title": "Причины сбоев воспроизведения (в час)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "description": "За скользящий час: среднее время до первого звука, p70 (худшие 30%) и p95 (худшие 5%). Перцентиль не съезжает от единичных выбросов, в отличие от максимума.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "ms"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 14
+      },
+      "id": 9,
+      "options": {
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum(sum_over_time({compose_service=\"bot\", event=\"playback.startup.completed\"} | json | __error__ = \"\" | unwrap duration_ms [1h])) / sum(count_over_time({compose_service=\"bot\", event=\"playback.startup.completed\"} [1h]))",
+          "legendFormat": "среднее (час)",
+          "queryType": "range",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "avg(quantile_over_time(0.70, {compose_service=\"bot\", event=\"playback.startup.completed\"} | json | __error__ = \"\" | unwrap duration_ms [1h]))",
+          "legendFormat": "p70 (худшие 30%)",
+          "queryType": "range",
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "avg(quantile_over_time(0.95, {compose_service=\"bot\", event=\"playback.startup.completed\"} | json | __error__ = \"\" | unwrap duration_ms [1h]))",
+          "legendFormat": "p95 (худшие 5%)",
+          "queryType": "range",
+          "refId": "C"
+        }
+      ],
+      "title": "Время до первого звука",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "description": "Среднее время до первого звука за скользящий час в разбивке по стратегии: opus, m4a (резерв) и soundcloud.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -434,9 +772,9 @@
         "h": 9,
         "w": 12,
         "x": 12,
-        "y": 5
+        "y": 14
       },
-      "id": 6,
+      "id": 10,
       "options": {
         "legend": {
           "calcs": [],
@@ -455,23 +793,13 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum(sum_over_time({compose_service=\"bot\", event=\"playback.startup.completed\"} | json | __error__ = \"\" | unwrap duration_ms [1h])) / sum(count_over_time({compose_service=\"bot\", event=\"playback.startup.completed\"} [1h]))",
-          "legendFormat": "среднее (час)",
+          "expr": "avg by (stream_strategy) ({compose_service=\"bot\", event=\"playback.startup.completed\"} | json | unwrap duration_ms [1h])",
+          "legendFormat": "{{stream_strategy}}",
           "queryType": "range",
           "refId": "A"
-        },
-        {
-          "datasource": {
-            "type": "loki",
-            "uid": "loki"
-          },
-          "expr": "avg(quantile_over_time(0.70, {compose_service=\"bot\", event=\"playback.startup.completed\"} | json | __error__ = \"\" | unwrap duration_ms [1h]))",
-          "legendFormat": "p70 (худшие 30%, час)",
-          "queryType": "range",
-          "refId": "B"
         }
       ],
-      "title": "Время до первого звука",
+      "title": "До первого звука по стратегии",
       "type": "timeseries"
     },
     {
@@ -479,7 +807,96 @@
         "type": "loki",
         "uid": "loki"
       },
-      "description": "Сколько раз в час реально стартовал трек и сколько раз вызывалась /play. Это скорость (событий в час), а не накопительный счётчик.",
+      "description": "Среднее время до первого звука за скользящий час в разбивке по аудиокодеку (opus, aac, mp3 и т.д.) — показывает, какой кодек даёт длинные загрузки.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "ms"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 23
+      },
+      "id": 11,
+      "options": {
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "avg by (audio_codec) ({compose_service=\"bot\", event=\"playback.startup.completed\"} | json | unwrap duration_ms [1h])",
+          "legendFormat": "{{audio_codec}}",
+          "queryType": "range",
+          "refId": "A"
+        }
+      ],
+      "title": "До первого звука по кодексу",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "description": "Сколько раз в час реально стартовал трек, сколько раз вызывалась /play и сколько /play упало. Это скорость (событий в час), а не накопительный счётчик.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -532,10 +949,10 @@
       "gridPos": {
         "h": 9,
         "w": 12,
-        "x": 0,
-        "y": 14
+        "x": 12,
+        "y": 23
       },
-      "id": 7,
+      "id": 12,
       "options": {
         "legend": {
           "calcs": [],
@@ -568,6 +985,16 @@
           "legendFormat": "/play команд/час",
           "queryType": "range",
           "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum(rate({compose_service=\"bot\", event=\"command.play.failed\"} [5m])) * 3600",
+          "legendFormat": "ошибки /play /час",
+          "queryType": "range",
+          "refId": "C"
         }
       ],
       "title": "Активность (событий в час)",
@@ -631,10 +1058,10 @@
       "gridPos": {
         "h": 9,
         "w": 12,
-        "x": 12,
-        "y": 14
+        "x": 0,
+        "y": 32
       },
-      "id": 8,
+      "id": 13,
       "options": {
         "legend": {
           "calcs": [],
@@ -667,14 +1094,380 @@
         "type": "loki",
         "uid": "loki"
       },
-      "description": "Все логи бота. Метки event, logger, stream_strategy и error_code вынесены в левую колонку — по ним удобно фильтровать. Строку можно раскрыть и скопировать как JSON.",
+      "description": "Сколько раз в час бот сам отключался: из-за неактивности (idle, 3 мин) или пустого канала (empty, 30 сек).",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 32
+      },
+      "id": 14,
+      "options": {
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (event) (rate({compose_service=\"bot\", event=~\"voice[.]auto_leave[.](idle|empty)\"} [5m])) * 3600",
+          "legendFormat": "{{event}}",
+          "queryType": "range",
+          "refId": "A"
+        }
+      ],
+      "title": "Авто-отключение (в час)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "description": "Активность веб-интерфейса: поиск (YouTube / YT Music / SoundCloud), операции с очередью, кнопки плеера, авторизация и ошибки.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 41
+      },
+      "id": 15,
+      "options": {
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum(rate({compose_service=\"bot\", event=~\"web[.]search[.](completed|failed)\"} [5m])) * 3600",
+          "legendFormat": "поиск/час",
+          "queryType": "range",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum(rate({compose_service=\"bot\", event=~\"web[.]queue[.](added_batch|added|removed|reordered|cleared)\"} [5m])) * 3600",
+          "legendFormat": "операции с очередью/час",
+          "queryType": "range",
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum(rate({compose_service=\"bot\", event=~\"web[.]player[.](pause|resume|skip|leave|effect)\"} [5m])) * 3600",
+          "legendFormat": "управление плеером/час",
+          "queryType": "range",
+          "refId": "C"
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum(rate({compose_service=\"bot\", event=\"web.auth.login\"} [5m])) * 3600",
+          "legendFormat": "авторизация/час",
+          "queryType": "range",
+          "refId": "D"
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum(rate({compose_service=\"bot\", event=~\"web[.][A-Za-z0-9_.]*[._]failed\"} [5m])) * 3600",
+          "legendFormat": "ошибки веб/час",
+          "queryType": "range",
+          "refId": "E"
+        }
+      ],
+      "title": "Веб-интерфейс (событий в час)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "description": "Максимальная длина очереди за последние 5 минут (по размерам очереди в логах добавления треков, включая веб-операции).",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "decimals": 0,
+          "mappings": [],
+          "noValue": "0",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 10
+              },
+              {
+                "color": "red",
+                "value": 25
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 6,
+        "x": 12,
+        "y": 41
+      },
+      "id": 16,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "max_over_time({compose_service=\"bot\", event=~\"^queue[.]\"} | json | unwrap queue_size [5m])",
+          "queryType": "instant",
+          "refId": "A"
+        }
+      ],
+      "title": "Пик очереди (5 м)",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "description": "Состояние подключённых серверов: playing — играет, paused — пауза, loading — грузит трек, idle — подключено, но ничего не играет. Данные из heartbeat'ов каждые 60 секунд.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 6,
+        "x": 18,
+        "y": 41
+      },
+      "id": 17,
+      "options": {
+        "backgroundMode": "normal",
+        "colorBy": "field",
+        "displayMode": "normal",
+        "emptyTextColor": "normal",
+        "legend": {
+          "displayMode": "list",
+          "orientation": "auto",
+          "placement": "right",
+          "showLegend": true
+        },
+        "pieType": "donut",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "tooltip": {
+          "mode": "single",
+          "showLegend": false,
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (status) (count_over_time({compose_service=\"bot\", event=\"playback.state\"} [60s]))",
+          "legendFormat": "{{status}}",
+          "queryType": "instant",
+          "refId": "A"
+        }
+      ],
+      "title": "Состояние серверов (сейчас)",
+      "type": "piechart"
+    },
+    {
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "description": "Все логи бота. Метки event, logger, stream_strategy, error_code вынесены в левую колонку — по ним удобно фильтровать. Строку можно раскрыть и скопировать как JSON.",
       "gridPos": {
         "h": 16,
         "w": 24,
         "x": 0,
-        "y": 23
+        "y": 50
       },
-      "id": 9,
+      "id": 18,
       "options": {
         "dedupStrategy": "none",
         "enableLogDetails": true,
@@ -700,7 +1493,7 @@
       "type": "logs"
     }
   ],
-  "refresh": "10s",
+  "refresh": "30s",
   "schemaVersion": 41,
   "tags": [
     "loogikabot",
@@ -716,5 +1509,5 @@
   "timezone": "browser",
   "title": "LoogikaBot — логи и воспроизведение",
   "uid": "loogikabot-logs",
-  "version": 4
+  "version": 5
 }
